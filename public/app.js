@@ -134,7 +134,7 @@
 
   function renderStats() {
     const jobs = state.jobs || [];
-    const byStatus = { new: 0, saved: 0, applied: 0, interview: 0 };
+    const byStatus = { new: 0, saved: 0, applied: 0, interview: 0, rejected: 0, ignored: 0 };
     for (const j of jobs) {
       if (j.status in byStatus) byStatus[j.status] += 1;
     }
@@ -144,6 +144,14 @@
     $('#stat-applied').textContent = String(byStatus.applied);
     $('#stat-interview').textContent = String(byStatus.interview);
     $('#stat-lastrun').textContent = state.lastRun ? formatDateTime(state.lastRun.ranAt) : 'Ainda não executada';
+
+    $('#pill-count-all').textContent = String(jobs.length);
+    $('#pill-count-new').textContent = String(byStatus.new);
+    $('#pill-count-saved').textContent = String(byStatus.saved);
+    $('#pill-count-applied').textContent = String(byStatus.applied);
+    $('#pill-count-interview').textContent = String(byStatus.interview);
+    $('#pill-count-rejected').textContent = String(byStatus.rejected);
+    $('#pill-count-ignored').textContent = String(byStatus.ignored);
 
     $('#badge-jobs').textContent = String(jobs.length);
     $('#badge-sources').textContent = String((state.sources || []).filter((s) => s.enabled).length);

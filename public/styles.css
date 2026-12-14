@@ -336,20 +336,46 @@ code {
 }
 
 .pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   border: 1px solid var(--line);
   background: var(--bg2);
   color: var(--mute);
-  padding: 5px 11px;
+  padding: 5px 10px;
   border-radius: 999px;
   font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
 }
 
+.pill__count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  font: 700 11px var(--mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+.pill__count--new { color: var(--sky, #38bdf8); }
+.pill__count--saved { color: var(--amber); }
+.pill__count--applied { color: var(--lime, #4ade80); }
+.pill__count--interview { color: #c084fc; }
+.pill__count--rejected { color: #fb7185; }
+
 .pill:hover { color: var(--ink); border-color: var(--line-strong); }
 .pill.is-active {
   background: var(--amber);
   border-color: var(--amber);
+  color: #0b0d11;
+}
+.pill.is-active .pill__count {
+  background: rgba(11, 13, 17, 0.18);
   color: #0b0d11;
 }
 
