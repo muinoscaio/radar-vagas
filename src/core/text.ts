@@ -152,7 +152,7 @@ export function detectWorkMode(location: string, title = '', description = ''): 
 export async function httpFetch(
   url: string,
   options: { timeoutMs?: number; accept?: string } = {}
-): Promise<{ ok: boolean; status: number; text: string; finalUrl: string }> {
+): Promise<{ ok: boolean; status: number; text: string; finalUrl: string; retryAfterMs?: number }> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 15000);
 
@@ -170,7 +170,10 @@ export async function httpFetch(
       },
     });
     const text = await res.text();
-    return { ok: res.ok, status: res.status, text, finalUrl: res.url || url };
+    const rawRetry = res.headers.get('retry-after');
+    const retrySec = rawRetry && /^\d+$/.test(rawRetry.trim()) ? Number.parseInt(rawRetry.trim(), 10) : 0;
+    const retryAfterMs = retrySec > 0 ? retrySec * 1000 : undefined;
+    return { ok: res.ok, status: res.status, text, finalUrl: res.url || url, retryAfterMs };
   } finally {
     clearTimeout(timeout);
   }

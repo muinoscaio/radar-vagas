@@ -2,6 +2,7 @@
   let state = null;
   let activeStatus = 'all';
   let openDetails = new Set();
+  let loadingDetails = new Set();
   let activePitchJobId = null;
 
   const $ = (sel, ctx = document) => ctx.querySelector(sel);
@@ -52,7 +53,7 @@
     el.textContent = msg;
     el.classList.add('is-on');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.remove('is-on'), 3200);
+    toastTimer = setTimeout(() => el.classList.remove('is-on'), String(msg).length > 75 ? 5500 : 3200);
   }
 
   function esc(str) {
@@ -249,6 +250,7 @@
     container.innerHTML = jobs
       .map((j) => {
         const isOpen = openDetails.has(j.id);
+        const isLoadingDetails = loadingDetails.has(j.id);
         const scoreCls = j.score >= 70 ? 'badge--score-hi' : j.score >= 40 ? 'badge--score-mid' : '';
         const modeCls = j.workMode !== 'unknown' ? `badge--${j.workMode}` : '';
         const emailLabel = j.contactEmail ? 'Enviar e-mail ✉' : 'E-mail / Pitch ✉';
@@ -302,16 +304,18 @@
                 ? `
               <div class="job-details">
                 <div class="job-desc">${
-                  j.description
-                    ? esc(j.description)
-                    : 'Descrição ainda não carregada. Clique em "Recarregar detalhes" abaixo ou abra o link da vaga.'
+                  isLoadingDetails
+                    ? 'Carregando detalhes da vaga...'
+                    : j.description
+                      ? esc(j.description)
+                      : 'Descrição ainda não carregada. Clique em "↻ Ler página" abaixo ou abra o link da vaga.'
                 }</div>
                 <div class="job-notes-row">
                   <input type="text" class="input" data-field="notes" value="${esc(j.notes)}" placeholder="Suas anotações (pretensão, etapa, contato...)">
                   <input type="email" class="input" data-field="email" value="${esc(j.contactEmail)}" placeholder="E-mail do recrutador (opcional)">
                   <div class="job-actions">
                     <button type="button" class="btn btn--sm" data-act="save-notes">Salvar nota</button>
-                    <button type="button" class="btn btn--sm" data-act="reload-details">↻ Ler página</button>
+                    <button type="button" class="btn btn--sm" data-act="reload-details" ${isLoadingDetails ? 'disabled' : ''}>${isLoadingDetails ? 'Carregando...' : '↻ Ler página'}</button>
                     <button type="button" class="btn btn--sm btn--ghost-danger" data-act="delete-job">Excluir</button>
                   </div>
                 </div>
@@ -558,6 +562,27 @@
       return;
     }
 
+    async function loadJobDetails(jobId, onSuccessText) {
+      if (loadingDetails.has(jobId)) return;
+      loadingDetails.add(jobId);
+      renderJobs();
+      try {
+        const res = await api(`/api/jobs/${encodeURIComponent(jobId)}/details`, { method: 'POST' });
+        state = res.state;
+        loadingDetails.delete(jobId);
+        renderAll();
+        toast(
+          res.job.contactEmail
+            ? `Detalhes carregados (e-mail encontrado: ${res.job.contactEmail})`
+            : onSuccessText
+        );
+      } catch (err) {
+        loadingDetails.delete(jobId);
+        renderJobs();
+        toast(err.message || 'Não foi possível ler a página da vaga.');
+      }
+    }
+
     if (act === 'toggle-details') {
       if (openDetails.has(id)) {
         openDetails.delete(id);
@@ -565,33 +590,16 @@
         return;
       }
       openDetails.add(id);
-      renderJobs();
       if (!job.detailsLoaded) {
-        btn.disabled = true;
-        try {
-          const res = await api(`/api/jobs/${encodeURIComponent(id)}/details`, { method: 'POST' });
-          state = res.state;
-          renderAll();
-          toast(res.job.contactEmail ? `Detalhes carregados (e-mail encontrado: ${res.job.contactEmail})` : 'Detalhes da vaga carregados.');
-        } catch (err) {
-          toast(`Não foi possível ler a página: ${err.message}`);
-        }
+        await loadJobDetails(id, 'Detalhes da vaga carregados.');
+      } else {
+        renderJobs();
       }
       return;
     }
 
     if (act === 'reload-details') {
-      btn.disabled = true;
-      try {
-        const res = await api(`/api/jobs/${encodeURIComponent(id)}/details`, { method: 'POST' });
-        state = res.state;
-        renderAll();
-        toast('Página da vaga atualizada.');
-      } catch (err) {
-        toast(err.message);
-      } finally {
-        btn.disabled = false;
-      }
+      await loadJobDetails(id, 'Página da vaga atualizada.');
       return;
     }
 

@@ -140,21 +140,12 @@ export async function fetchLinkedInSource(
   );
 }
 
-export async function fetchLinkedInJobDetails(jobUrl: string): Promise<{
+export function parseLinkedInJobDetailsHtml(html: string): {
   description: string;
   contactEmail: string;
   applyUrl?: string;
   workMode?: WorkMode;
-}> {
-  const cleanUrl = sanitizeHttpUrl(jobUrl);
-  if (!cleanUrl) throw new Error('URL inválida.');
-
-  const res = await httpFetch(cleanUrl, { timeoutMs: 15000 });
-  if (!res.ok) {
-    throw new Error(`Não foi possível carregar detalhes (HTTP ${res.status}).`);
-  }
-
-  const html = res.text;
+} {
   let description = '';
   let applyUrl = '';
 
@@ -174,7 +165,7 @@ export async function fetchLinkedInJobDetails(jobUrl: string): Promise<{
     }
   }
 
-  // 2. Fallback to LinkedIn public markup div
+  // 2. Fallback to LinkedIn public markup div (used by both jobs/view and jobs-guest/jobs/api/jobPosting)
   if (!description) {
     const descMatch = html.match(
       /<div[^>]+class="[^"]*show-more-less-html__markup[^"]*"[^>]*>([\s\S]*?)<\/div>/i
@@ -205,4 +196,81 @@ export async function fetchLinkedInJobDetails(jobUrl: string): Promise<{
     applyUrl: applyUrl || undefined,
     workMode: workMode !== 'unknown' ? workMode : undefined,
   };
+}
+
+let lastLinkedInDetailFetchAt = 0;
+
+export async function fetchLinkedInJobDetails(
+  jobUrl: string,
+  options: {
+    fetcher?: typeof httpFetch;
+    wait?: (ms: number) => Promise<void>;
+    baseDelayMs?: number;
+  } = {}
+): Promise<{
+  description: string;
+  contactEmail: string;
+  applyUrl?: string;
+  workMode?: WorkMode;
+}> {
+  const cleanUrl = sanitizeHttpUrl(jobUrl);
+  if (!cleanUrl) throw new Error('URL inválida.');
+
+  const fetcher = options.fetcher ?? httpFetch;
+  const wait = options.wait ?? sleep;
+  const baseDelayMs = options.baseDelayMs ?? 1200;
+
+  // Pace consecutive detail requests slightly to avoid triggering LinkedIn burst 429s
+  const now = Date.now();
+  const minGap = options.fetcher ? 0 : 650;
+  if (minGap > 0 && now - lastLinkedInDetailFetchAt < minGap) {
+    await wait(minGap - (now - lastLinkedInDetailFetchAt));
+  }
+  lastLinkedInDetailFetchAt = Date.now();
+
+  const idMatch = cleanUrl.match(/(\d{7,})/);
+  const jobId = idMatch?.[1] || '';
+  const guestUrl = jobId ? `https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/${jobId}` : '';
+
+  // Alternate public job view and guest jobPosting endpoint across polite retries
+  const attempts = guestUrl ? [cleanUrl, guestUrl, cleanUrl, guestUrl] : [cleanUrl, cleanUrl, cleanUrl];
+
+  let lastStatus = 0;
+  let fallbackParsed: ReturnType<typeof parseLinkedInJobDetailsHtml> | null = null;
+
+  for (let i = 0; i < attempts.length; i += 1) {
+    const res = await fetcher(attempts[i], { timeoutMs: 15000 });
+    lastStatus = res.status;
+
+    if (res.ok && res.text.length > 200) {
+      const parsed = parseLinkedInJobDetailsHtml(res.text);
+      if (parsed.description) {
+        return parsed;
+      }
+      fallbackParsed = parsed;
+      if (i < attempts.length - 1) {
+        await wait(Math.min(baseDelayMs, 1500));
+        continue;
+      }
+      return parsed;
+    }
+
+    const retryable = res.status === 429 || res.status === 502 || res.status === 503 || res.status === 504;
+    if (retryable && i < attempts.length - 1) {
+      const backoff = Math.min(Math.max(res.retryAfterMs ?? 0, baseDelayMs + i * 1100), 4500);
+      await wait(backoff);
+      continue;
+    }
+
+    if (!retryable) break;
+  }
+
+  if (fallbackParsed) return fallbackParsed;
+
+  if (lastStatus === 429) {
+    throw new Error(
+      'LinkedIn limitou temporariamente as requisições (HTTP 429). Aguarde alguns segundos e clique em "↻ Ler página" ou abra o link da vaga.'
+    );
+  }
+  throw new Error(`Não foi possível carregar detalhes (HTTP ${lastStatus || 'erro de rede'}).`);
 }

@@ -2,7 +2,11 @@ import { describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { buildLinkedInSearchUrl, parseLinkedInSearchHtml } from '../src/connectors/linkedin.js';
+import {
+  buildLinkedInSearchUrl,
+  fetchLinkedInJobDetails,
+  parseLinkedInSearchHtml,
+} from '../src/connectors/linkedin.js';
 import { parseCustomHtml, parseRssOrAtom } from '../src/connectors/customUrl.js';
 import { detectWorkMode, extractContactEmail, stripHtml } from '../src/core/text.js';
 import { buildDedupeKey, matchesTerm, scoreJob } from '../src/core/scorer.js';
@@ -116,6 +120,33 @@ describe('LinkedIn public HTML connector', () => {
     expect(parsed[0].company).toBe('Acme Tech');
     expect(parsed[0].workMode).toBe('onsite');
     expect(parsed[0].url).toBe('https://www.linkedin.com/jobs/view/4499112233/');
+  });
+
+  it('retries LinkedIn job details automatically on HTTP 429 and falls back to guest endpoint', async () => {
+    const calledUrls: string[] = [];
+    const sampleHtml = `
+      <div class="show-more-less-html__markup">
+        <p>Buscamos dev Node.js e TypeScript (100% remoto). Contato: rh@empresa-teste.dev</p>
+      </div>
+    `;
+    const details = await fetchLinkedInJobDetails('https://www.linkedin.com/jobs/view/4499112233/', {
+      baseDelayMs: 0,
+      wait: async () => {},
+      fetcher: async (url) => {
+        calledUrls.push(url);
+        if (calledUrls.length === 1) {
+          return { ok: false, status: 429, text: '', finalUrl: url };
+        }
+        return { ok: true, status: 200, text: sampleHtml.repeat(3), finalUrl: url };
+      },
+    });
+    expect(calledUrls).toEqual([
+      'https://www.linkedin.com/jobs/view/4499112233/',
+      'https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/4499112233',
+    ]);
+    expect(details.description).toContain('Node.js e TypeScript');
+    expect(details.contactEmail).toBe('rh@empresa-teste.dev');
+    expect(details.workMode).toBe('remote');
   });
 });
 
