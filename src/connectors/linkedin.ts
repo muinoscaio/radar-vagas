@@ -262,11 +262,19 @@ export async function fetchLinkedInJobDetails(
       continue;
     }
 
+    // On 404/410 from the main view URL, still try the guest endpoint once before concluding it's closed
+    if ((res.status === 404 || res.status === 410) && i === 0 && guestUrl) {
+      continue;
+    }
+
     if (!retryable) break;
   }
 
   if (fallbackParsed) return fallbackParsed;
 
+  if (lastStatus === 404 || lastStatus === 410) {
+    throw new Error('Esta vaga foi encerrada ou removida no LinkedIn (HTTP 404).');
+  }
   if (lastStatus === 429) {
     throw new Error(
       'LinkedIn limitou temporariamente as requisições (HTTP 429). Aguarde alguns segundos e clique em "↻ Ler página" ou abra o link da vaga.'
