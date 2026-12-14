@@ -263,17 +263,21 @@
             <input type="email" id="prof-email" class="input" placeholder="voce@seudominio.com">
           </label>
           <label class="field">
+            <span>Telefone / WhatsApp</span>
+            <input type="text" id="prof-phone" class="input" placeholder="+55 11 99999-9999">
+          </label>
+          <label class="field">
             <span>Portfólio / GitHub</span>
             <input type="url" id="prof-portfolio" class="input" placeholder="https://seu-site.dev">
           </label>
-          <label class="field field--full">
+          <label class="field">
             <span>Seu LinkedIn</span>
             <input type="url" id="prof-linkedin" class="input" placeholder="https://www.linkedin.com/in/seu-perfil">
           </label>
           <label class="field field--full">
             <span>Template de mensagem / e-mail</span>
             <textarea id="prof-pitch" class="textarea" rows="7"></textarea>
-            <small>Variáveis disponíveis: <code>{{vaga}}</code>, <code>{{empresa}}</code>, <code>{{nome}}</code>, <code>{{cargo}}</code>, <code>{{email}}</code>, <code>{{portfolio}}</code>, <code>{{linkedin}}</code></small>
+            <small>Variáveis disponíveis: <code>{{vaga}}</code>, <code>{{empresa}}</code>, <code>{{nome}}</code>, <code>{{cargo}}</code>, <code>{{email}}</code>, <code>{{telefone}}</code>, <code>{{portfolio}}</code>, <code>{{linkedin}}</code> (linhas com campos vazios são omitidas automaticamente).</small>
           </label>
           <div class="field field--full form-actions">
             <button type="submit" class="btn btn--pri">Salvar perfil</button>
@@ -334,23 +338,56 @@
   </dialog>
 
   <!-- Modal: Send Email / Copy Pitch -->
-  <dialog id="modal-pitch" class="modal">
+  <dialog id="modal-pitch" class="modal modal--wide">
     <div class="modal__box">
       <div class="modal__head">
         <h3 id="pitch-modal-title">Enviar candidatura / mensagem</h3>
         <button type="button" class="icon-btn" id="btn-close-pitch" aria-label="Fechar">✕</button>
       </div>
+
+      <div class="pitch-profile-box">
+        <div class="pitch-profile-head">
+          <span>Seus dados (atualizam a mensagem na hora e ficam salvos)</span>
+        </div>
+        <div class="pitch-profile-grid">
+          <label class="field">
+            <span>Seu nome</span>
+            <input type="text" id="pitch-prof-name" class="input input--sm" placeholder="Ex.: Maria Silva">
+          </label>
+          <label class="field">
+            <span>Cargo / título</span>
+            <input type="text" id="pitch-prof-role" class="input input--sm" placeholder="Ex.: Desenvolvedor(a) Full Stack">
+          </label>
+          <label class="field">
+            <span>Portfólio / GitHub</span>
+            <input type="url" id="pitch-prof-portfolio" class="input input--sm" placeholder="https://seu-site.dev">
+          </label>
+          <label class="field">
+            <span>Link do LinkedIn</span>
+            <input type="url" id="pitch-prof-linkedin" class="input input--sm" placeholder="https://linkedin.com/in/seu-perfil">
+          </label>
+          <label class="field">
+            <span>Telefone / WhatsApp</span>
+            <input type="text" id="pitch-prof-phone" class="input input--sm" placeholder="+55 11 99999-9999">
+          </label>
+          <label class="field">
+            <span>Seu e-mail</span>
+            <input type="email" id="pitch-prof-email" class="input input--sm" placeholder="voce@seudominio.com">
+          </label>
+        </div>
+      </div>
+
       <div class="form-stack">
         <label class="field">
-          <span>E-mail de destino (se houver)</span>
-          <input type="email" id="pitch-email" class="input" placeholder="vagas@empresa.com (opcional — salve para abrir no app de e-mail)">
+          <span>E-mail de destino (recrutador / vaga)</span>
+          <input type="email" id="pitch-email" class="input" placeholder="vagas@empresa.com (opcional — preencha para abrir direto no seu e-mail)">
         </label>
         <label class="field">
           <span>Assunto</span>
           <input type="text" id="pitch-subject" class="input">
         </label>
         <label class="field">
-          <span>Mensagem pronta (pode editar antes de enviar ou copiar)</span>
+          <span>Mensagem pronta (pode editar livremente antes de enviar ou copiar)</span>
           <textarea id="pitch-body" class="textarea" rows="8"></textarea>
         </label>
       </div>

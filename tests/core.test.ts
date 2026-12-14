@@ -202,6 +202,24 @@ describe('Local HTTP API & persistence', () => {
       });
       expect(patchRes.status).toBe(200);
 
+      const profRes = await fetch(`${base}/api/profile`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: 'Ana Dev',
+          role: 'Full Stack Engineer',
+          email: 'ana@exemplo.dev',
+          phone: '+55 11 99999-0000',
+          portfolioUrl: 'https://ana.dev',
+          linkedinUrl: 'https://linkedin.com/in/anadev',
+        }),
+      });
+      expect(profRes.status).toBe(200);
+      const profData = (await profRes.json()) as { profile: { phone: string; portfolioUrl: string; linkedinUrl: string } };
+      expect(profData.profile.phone).toBe('+55 11 99999-0000');
+      expect(profData.profile.portfolioUrl).toBe('https://ana.dev');
+      expect(profData.profile.linkedinUrl).toBe('https://linkedin.com/in/anadev');
+
       const csvRes = await fetch(`${base}/api/export.csv`);
       expect(csvRes.status).toBe(200);
       const csvText = await csvRes.text();

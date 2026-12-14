@@ -48,6 +48,7 @@ export interface UserProfile {
   name: string;
   role: string;
   email: string;
+  phone: string;
   portfolioUrl: string;
   linkedinUrl: string;
   pitchTemplate: string;

@@ -616,6 +616,35 @@ code {
   width: calc(100% - 24px);
 }
 
+.modal--wide { max-width: 720px; }
+
+.pitch-profile-box {
+  background: var(--bg2);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px 14px;
+  margin-bottom: 12px;
+}
+
+.pitch-profile-head {
+  font: 600 12px var(--mono);
+  color: var(--amber);
+  margin-bottom: 10px;
+  letter-spacing: 0.02em;
+}
+
+.pitch-profile-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 10px;
+}
+
+.input--sm {
+  padding: 7px 10px;
+  font-size: 13px;
+  border-radius: 7px;
+}
+
 .modal::backdrop {
   background: rgba(0, 0, 0, 0.72);
   backdrop-filter: blur(4px);
@@ -677,5 +706,5 @@ code {
 
 @media (max-width: 640px) {
   .stats { grid-template-columns: repeat(2, 1fr); }
-  .toolbar, .form-grid, .job-notes-row { grid-template-columns: 1fr; }
+  .toolbar, .form-grid, .job-notes-row, .pitch-profile-grid { grid-template-columns: 1fr; }
 }

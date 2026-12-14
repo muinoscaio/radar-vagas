@@ -188,6 +188,7 @@ export function createServer(store = new JsonStore()): http.Server {
           name: String(body.name ?? state.profile.name).trim(),
           role: String(body.role ?? state.profile.role).trim(),
           email: String(body.email ?? state.profile.email).trim(),
+          phone: String(body.phone ?? state.profile.phone ?? '').trim(),
           portfolioUrl: String(body.portfolioUrl ?? state.profile.portfolioUrl).trim(),
           linkedinUrl: String(body.linkedinUrl ?? state.profile.linkedinUrl).trim(),
           pitchTemplate: String(body.pitchTemplate ?? state.profile.pitchTemplate),

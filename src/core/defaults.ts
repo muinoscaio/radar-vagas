@@ -122,10 +122,11 @@ export function createDefaultState(): AppState {
       name: '',
       role: 'Desenvolvedor(a) Full Stack',
       email: '',
+      phone: '',
       portfolioUrl: '',
       linkedinUrl: '',
       pitchTemplate:
-        'Olá, equipe {{empresa}}!\n\nVi a vaga "{{vaga}}" e tenho interesse em participar do processo seletivo. Sou {{cargo}} com experiência prática nas tecnologias da vaga e gostaria de enviar meu currículo para avaliação.\n\nPortfólio: {{portfolio}}\nLinkedIn: {{linkedin}}\n\nAbraço,\n{{nome}}',
+        'Olá, equipe {{empresa}}!\n\nVi a vaga "{{vaga}}" e tenho interesse em participar do processo seletivo. Sou {{cargo}} com experiência prática nas tecnologias da vaga e gostaria de enviar meu currículo para avaliação.\n\nPortfólio: {{portfolio}}\nLinkedIn: {{linkedin}}\nContato: {{telefone}}\n\nAbraço,\n{{nome}}',
     },
     sources: DEFAULT_SOURCES.map((s) => ({ ...s })),
     jobs: [],

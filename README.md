@@ -85,8 +85,9 @@ http://127.0.0.1:3333
    - Ative ou pause qualquer fonte já cadastrada.
    - Para adicionar novas empresas do **Greenhouse**, **Lever** ou **Ashby**: abra uma vaga da empresa no site dela — o nome logo após a barra é o slug (ex.: `job-boards.greenhouse.io/ebanx` → slug `ebanx`). Você também pode colar a URL completa do board.
    - Para adicionar **qualquer outro site ou feed RSS**, escolha `URL Customizada / Página de Carreiras / RSS` e cole a URL.
-3. **Aba `Meu Perfil & E-mail`:**
-   - Preencha seu nome, cargo, portfólio, LinkedIn e personalize o template de mensagem usando as variáveis `{{vaga}}`, `{{empresa}}`, `{{nome}}`, `{{cargo}}`, `{{portfolio}}` e `{{linkedin}}`.
+3. **Aba `Meu Perfil & E-mail` (ou direto no modal da vaga):**
+   - Preencha seu nome, cargo, **portfólio/GitHub**, **LinkedIn**, **telefone/WhatsApp** e e-mail — você pode preencher na aba de perfil ou **diretamente na janela de mensagem de qualquer vaga**, que atualiza o texto ao vivo e salva automaticamente para as próximas vagas.
+   - Personalize o template usando `{{vaga}}`, `{{empresa}}`, `{{nome}}`, `{{cargo}}`, `{{email}}`, `{{telefone}}`, `{{portfolio}}` e `{{linkedin}}` (campos vazios são omitidos automaticamente).
 4. **Aba `Painel de Vagas`:**
    - Filtre por status, fonte, modalidade ou texto.
    - Clique em **Carregar detalhes** para ler a descrição completa (e detectar e-mails automaticamente).

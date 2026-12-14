@@ -92,17 +92,36 @@
     });
   }
 
-  function buildPitchText(job) {
-    const p = state.profile || {};
+  function buildPitchText(job, profileOverride) {
+    const p = profileOverride || state.profile || {};
     const tpl = p.pitchTemplate || '';
-    return tpl
-      .replace(/\{\{vaga\}\}/g, job.title || '')
-      .replace(/\{\{empresa\}\}/g, job.company || '')
-      .replace(/\{\{nome\}\}/g, p.name || '[Seu Nome]')
-      .replace(/\{\{cargo\}\}/g, p.role || 'Desenvolvedor(a)')
-      .replace(/\{\{email\}\}/g, p.email || '')
-      .replace(/\{\{portfolio\}\}/g, p.portfolioUrl || '[Seu portfólio]')
-      .replace(/\{\{linkedin\}\}/g, p.linkedinUrl || '[Seu LinkedIn]');
+    const vars = {
+      vaga: (job.title || '').trim(),
+      empresa: (job.company || '').trim(),
+      nome: (p.name || '').trim(),
+      cargo: (p.role || 'Desenvolvedor(a)').trim(),
+      email: (p.email || '').trim(),
+      telefone: (p.phone || '').trim(),
+      portfolio: (p.portfolioUrl || '').trim(),
+      linkedin: (p.linkedinUrl || '').trim(),
+    };
+
+    const lines = tpl.split('\n');
+    const out = [];
+    for (const rawLine of lines) {
+      // If a line references only optional profile fields that are currently empty, omit the line cleanly
+      const optionalMatches = rawLine.match(/\{\{(portfolio|linkedin|telefone|email)\}\}/g);
+      if (optionalMatches && optionalMatches.every((tok) => !vars[tok.slice(2, -2)])) {
+        continue;
+      }
+      const rendered = rawLine.replace(/\{\{(vaga|empresa|nome|cargo|email|telefone|portfolio|linkedin)\}\}/g, (_, k) => {
+        if (k === 'nome' && !vars.nome) return '[Seu Nome]';
+        return vars[k] ?? '';
+      });
+      out.push(rendered);
+    }
+
+    return out.join('\n').replace(/\n{3,}/g, '\n\n').trim();
   }
 
   function buildMailtoHref(email, subject, body) {
@@ -350,6 +369,7 @@
     $('#prof-name').value = p.name || '';
     $('#prof-role').value = p.role || '';
     $('#prof-email').value = p.email || '';
+    $('#prof-phone').value = p.phone || '';
     $('#prof-portfolio').value = p.portfolioUrl || '';
     $('#prof-linkedin').value = p.linkedinUrl || '';
     $('#prof-pitch').value = p.pitchTemplate || '';
@@ -425,14 +445,49 @@
     });
   }
 
+  let pitchProfileSaveTimer = null;
+
+  function readModalProfile() {
+    return {
+      ...(state.profile || {}),
+      name: ($('#pitch-prof-name').value || '').trim(),
+      role: ($('#pitch-prof-role').value || '').trim(),
+      portfolioUrl: ($('#pitch-prof-portfolio').value || '').trim(),
+      linkedinUrl: ($('#pitch-prof-linkedin').value || '').trim(),
+      phone: ($('#pitch-prof-phone').value || '').trim(),
+      email: ($('#pitch-prof-email').value || '').trim(),
+    };
+  }
+
+  function refreshPitchPreviewFromProfile() {
+    const job = (state.jobs || []).find((j) => j.id === activePitchJobId);
+    if (!job) return;
+    const p = readModalProfile();
+    state.profile = p;
+    $('#pitch-subject').value = `Candidatura — ${job.title}${p.name ? ` — ${p.name}` : ''}`;
+    $('#pitch-body').value = buildPitchText(job, p);
+    syncMailtoButton();
+    renderProfileForm();
+
+    clearTimeout(pitchProfileSaveTimer);
+    pitchProfileSaveTimer = setTimeout(() => {
+      api('/api/profile', { method: 'PUT', body: JSON.stringify(p) }).catch(() => {});
+    }, 450);
+  }
+
   function openPitchModal(job) {
     activePitchJobId = job.id;
-    const subject = `Candidatura — ${job.title}${state.profile?.name ? ` — ${state.profile.name}` : ''}`;
-    const body = buildPitchText(job);
+    const p = state.profile || {};
     $('#pitch-modal-title').textContent = `${job.company} — ${job.title}`;
+    $('#pitch-prof-name').value = p.name || '';
+    $('#pitch-prof-role').value = p.role || '';
+    $('#pitch-prof-portfolio').value = p.portfolioUrl || '';
+    $('#pitch-prof-linkedin').value = p.linkedinUrl || '';
+    $('#pitch-prof-phone').value = p.phone || '';
+    $('#pitch-prof-email').value = p.email || '';
     $('#pitch-email').value = job.contactEmail || '';
-    $('#pitch-subject').value = subject;
-    $('#pitch-body').value = body;
+    $('#pitch-subject').value = `Candidatura — ${job.title}${p.name ? ` — ${p.name}` : ''}`;
+    $('#pitch-body').value = buildPitchText(job, p);
     syncMailtoButton();
     $('#modal-pitch').showModal();
   }
@@ -660,6 +715,7 @@
           name: $('#prof-name').value,
           role: $('#prof-role').value,
           email: $('#prof-email').value,
+          phone: $('#prof-phone').value,
           portfolioUrl: $('#prof-portfolio').value,
           linkedinUrl: $('#prof-linkedin').value,
           pitchTemplate: $('#prof-pitch').value,
@@ -706,10 +762,20 @@
   // Pitch / Email modal
   const pitchModal = $('#modal-pitch');
   $('#btn-close-pitch').addEventListener('click', () => pitchModal.close());
+  [
+    '#pitch-prof-name',
+    '#pitch-prof-role',
+    '#pitch-prof-portfolio',
+    '#pitch-prof-linkedin',
+    '#pitch-prof-phone',
+    '#pitch-prof-email',
+  ].forEach((s) => $(s).addEventListener('input', refreshPitchPreviewFromProfile));
   ['#pitch-email', '#pitch-subject', '#pitch-body'].forEach((s) =>
     $(s).addEventListener('input', syncMailtoButton)
   );
   $('#btn-copy-pitch').addEventListener('click', async () => {
+    const p = readModalProfile();
+    api('/api/profile', { method: 'PUT', body: JSON.stringify(p) }).catch(() => {});
     const field = $('#pitch-body');
     try {
       await navigator.clipboard.writeText(field.value);
@@ -718,9 +784,11 @@
       field.select();
       document.execCommand('copy');
     }
-    toast('Mensagem copiada para a área de transferência!');
+    toast('Mensagem copiada e seus dados salvos!');
   });
   $('#btn-mailto-go').addEventListener('click', async () => {
+    const p = readModalProfile();
+    api('/api/profile', { method: 'PUT', body: JSON.stringify(p) }).catch(() => {});
     const email = ($('#pitch-email').value || '').trim();
     if (activePitchJobId && email) {
       const res = await api(`/api/jobs/${encodeURIComponent(activePitchJobId)}`, {
