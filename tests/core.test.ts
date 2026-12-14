@@ -27,9 +27,15 @@ describe('text & email helpers', () => {
     expect(detectWorkMode('São Paulo, SP', 'Dev Full Stack', 'Atuação 100% remota')).toBe('remote');
   });
 
-  it('strips HTML cleanly preserving line breaks', () => {
+  it('strips HTML cleanly preserving line breaks and unescaping Greenhouse-style encoded HTML', () => {
     const clean = stripHtml('<style>.x{}</style><h1>Vaga</h1><p>Node.js &amp; TypeScript</p><script>alert(1)</script>');
     expect(clean).toBe('Vaga\nNode.js & TypeScript');
+
+    const encoded =
+      '&lt;p&gt;&lt;strong&gt;GET TO KNOW US&lt;/strong&gt;&lt;/p&gt;' +
+      '&lt;p&gt;Remote &amp;mdash; Brazil.&amp;nbsp;&lt;/p&gt;' +
+      '&lt;ul&gt;&lt;li&gt;Node.js&lt;/li&gt;&lt;li&gt;React&lt;/li&gt;&lt;/ul&gt;';
+    expect(stripHtml(encoded)).toBe('GET TO KNOW US\nRemote — Brazil.\n• Node.js\n• React');
   });
 });
 

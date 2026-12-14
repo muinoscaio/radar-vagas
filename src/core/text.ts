@@ -10,30 +10,61 @@ const NAMED_ENTITIES: Record<string, string> = {
   quot: '"',
   apos: "'",
   nbsp: ' ',
+  ensp: ' ',
+  emsp: ' ',
+  thinsp: ' ',
   ndash: '–',
   mdash: '—',
+  lsquo: '‘',
+  rsquo: '’',
+  ldquo: '“',
+  rdquo: '”',
+  laquo: '«',
+  raquo: '»',
   bull: '•',
+  middot: '·',
   hellip: '…',
   copy: '©',
   reg: '®',
+  trade: '™',
+  euro: '€',
+  pound: '£',
+  times: '×',
+  plusmn: '±',
+  rarr: '→',
+  larr: '←',
   aacute: 'á',
   agrave: 'à',
   acirc: 'â',
   atilde: 'ã',
+  auml: 'ä',
   eacute: 'é',
+  egrave: 'è',
   ecirc: 'ê',
   iacute: 'í',
+  icirc: 'î',
   oacute: 'ó',
+  ograve: 'ò',
   ocirc: 'ô',
   otilde: 'õ',
+  ouml: 'ö',
   uacute: 'ú',
+  uuml: 'ü',
   ccedil: 'ç',
+  ntilde: 'ñ',
   Aacute: 'Á',
+  Agrave: 'À',
+  Acirc: 'Â',
+  Atilde: 'Ã',
   Eacute: 'É',
+  Ecirc: 'Ê',
   Iacute: 'Í',
   Oacute: 'Ó',
+  Ocirc: 'Ô',
+  Otilde: 'Õ',
   Uacute: 'Ú',
   Ccedil: 'Ç',
+  Ntilde: 'Ñ',
 };
 
 export function decodeHtmlEntities(input: string): string {
@@ -51,23 +82,44 @@ export function decodeHtmlEntities(input: string): string {
   });
 }
 
+export function looksLikeHtml(text: string): boolean {
+  if (!text) return false;
+  return (
+    /<\/?(?:p|div|br|hr|strong|b|em|i|u|ul|ol|li|span|h[1-6]|a|section|article|table|tr|td)\b[^>]*>/i.test(text) ||
+    /&(?:amp;)?(?:#0*60|#x0*3c|lt);\/?(?:p|div|br|strong|em|ul|ol|li|span|h[1-6]|a)\b/i.test(text) ||
+    /&(?:amp;)?(?:nbsp|rsquo|lsquo|ldquo|rdquo);/i.test(text)
+  );
+}
+
 export function stripHtml(html: string): string {
   if (!html) return '';
-  const withoutBlocks = html
-    .replace(/<(script|style|noscript|svg|template)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
-    .replace(/<(br|hr)\s*\/?>/gi, '\n')
-    .replace(/<\/(p|div|li|h[1-6]|tr|section|article|blockquote)>/gi, '\n')
-    .replace(/<[^>]+>/g, ' ');
 
-  const decoded = decodeHtmlEntities(withoutBlocks)
+  // Some ATS APIs (e.g. Greenhouse) return HTML-escaped markup (&lt;p&gt;...&amp;nbsp;&lt;/p&gt;)
+  let working = html;
+  for (let pass = 0; pass < 2; pass += 1) {
+    if (!/&(?:amp;)?(?:#0*60|#x0*3c|lt);\/?[a-z]/i.test(working)) break;
+    working = decodeHtmlEntities(working);
+  }
+
+  const withoutBlocks = working
+    .replace(/<(script|style|noscript|svg|template)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(/<(br|hr)\s*\/?>/gi, '\n')
+    .replace(/<li\b[^>]*>/gi, '\n• ')
+    .replace(/<\/(p|div|li|h[1-6]|tr|section|article|blockquote|ul|ol)>/gi, '\n')
+    .replace(/<\/?[a-z][^>]*>/gi, ' ')
+    .replace(/<\/?[a-z][^>]*$/i, '');
+
+  // Decode up to 2 passes to handle double-encoded entities like &amp;nbsp; or &amp;rsquo;
+  const decoded = decodeHtmlEntities(decodeHtmlEntities(withoutBlocks))
     .replace(/\r\n?/g, '\n')
-    .replace(/[ \t\u00a0]+/g, ' ');
+    .replace(/[ \t\u00a0\u200b-\u200d\ufeff]+/g, ' ');
 
   const lines: string[] = [];
   let prev = '';
   for (const rawLine of decoded.split('\n')) {
     const line = rawLine.trim();
-    if (!line) continue;
+    if (!line || line === '•') continue;
     if (line === prev) continue;
     lines.push(line);
     prev = line;

@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { AppState, JobItem } from './types.js';
 import { createDefaultState } from './defaults.js';
+import { looksLikeHtml, stripHtml } from './text.js';
 
 export class JsonStore {
   private readonly filePath: string;
@@ -26,7 +27,13 @@ export class JsonStore {
         search: { ...fallback.search, ...(parsed.search || {}) },
         profile: { ...fallback.profile, ...(parsed.profile || {}) },
         sources: Array.isArray(parsed.sources) && parsed.sources.length > 0 ? parsed.sources : fallback.sources,
-        jobs: Array.isArray(parsed.jobs) ? parsed.jobs : [],
+        jobs: Array.isArray(parsed.jobs)
+          ? parsed.jobs.map((j) =>
+              j && typeof j.description === 'string' && looksLikeHtml(j.description)
+                ? { ...j, description: stripHtml(j.description) }
+                : j
+            )
+          : [],
         lastRun: parsed.lastRun ?? null,
       };
     } catch {
