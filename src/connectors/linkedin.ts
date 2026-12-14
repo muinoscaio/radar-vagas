@@ -1,0 +1,208 @@
+import type { RawJob, SearchConfig, SourceConfig, WorkMode } from '../core/types.js';
+import {
+  decodeHtmlEntities,
+  detectWorkMode,
+  extractContactEmail,
+  httpFetch,
+  sanitizeHttpUrl,
+  sleep,
+  stripHtml,
+} from '../core/text.js';
+
+function mapWorkModesToLinkedInParam(modes: WorkMode[]): string {
+  const map: Record<WorkMode, string> = {
+    onsite: '1',
+    remote: '2',
+    hybrid: '3',
+    unknown: '',
+  };
+  const codes = [...new Set(modes.map((m) => map[m]).filter(Boolean))];
+  // If all 3 modes are selected, omit f_WT so LinkedIn returns everything cleanly
+  if (codes.length === 0 || codes.length === 3) return '';
+  return codes.join(',');
+}
+
+export function buildLinkedInQuery(config: SearchConfig, targetOverride?: string): string {
+  const custom = (targetOverride || '').trim();
+  if (custom && custom !== 'public-search') return custom;
+
+  const kws = config.keywords.map((k) => k.trim()).filter(Boolean);
+  if (kws.length === 0) return 'Desenvolvedor Full Stack';
+  return kws.slice(0, 2).join(' ');
+}
+
+export function buildLinkedInSearchUrl(
+  config: SearchConfig,
+  options: { targetOverride?: string; easyApplyOnly?: boolean } = {}
+): string {
+  const params = new URLSearchParams();
+  params.set('keywords', buildLinkedInQuery(config, options.targetOverride));
+  if (config.location.trim()) {
+    params.set('location', config.location.trim());
+  }
+  const fWt = mapWorkModesToLinkedInParam(config.workModes);
+  if (fWt) params.set('f_WT', fWt);
+  if (config.linkedinTimeRange) params.set('f_TPR', config.linkedinTimeRange);
+  if (options.easyApplyOnly) params.set('f_AL', 'true');
+  return `https://www.linkedin.com/jobs/search?${params.toString()}`;
+}
+
+export function parseLinkedInSearchHtml(html: string, fallbackWorkMode: WorkMode = 'unknown'): RawJob[] {
+  const jobs: RawJob[] = [];
+  const seenIds = new Set<string>();
+
+  // Split by job card list items or base-card containers
+  const cardChunks = html.split(/<div[^>]+class="[^"]*base-card[^"]*job-search-card[^"]*"[^>]*>/i).slice(1);
+
+  for (const chunk of cardChunks) {
+    const slice = chunk.slice(0, 4500);
+    const linkMatch = slice.match(/<a[^>]+class="[^"]*base-card__full-link[^"]*"[^>]+href="([^"]+)"/i)
+      ?? slice.match(/href="(https?:\/\/[a-z.]*linkedin\.com\/jobs\/view\/[^"]+)"/i);
+
+    const titleMatch = slice.match(/<h3[^>]+class="[^"]*base-search-card__title[^"]*"[^>]*>([\s\S]*?)<\/h3>/i);
+    const companyMatch = slice.match(/<h4[^>]+class="[^"]*base-search-card__subtitle[^"]*"[^>]*>([\s\S]*?)<\/h4>/i);
+    const locMatch = slice.match(/<span[^>]+class="[^"]*job-search-card__location[^"]*"[^>]*>([\s\S]*?)<\/span>/i);
+    const timeMatch = slice.match(/<time[^>]+datetime="([^"]+)"[^>]*>([\s\S]*?)<\/time>/i);
+
+    if (!linkMatch?.[1] || !titleMatch?.[1]) continue;
+
+    const rawHref = decodeHtmlEntities(linkMatch[1]);
+    const idMatch = rawHref.match(/(\d{7,})/);
+    const canonicalUrl = idMatch?.[1]
+      ? `https://www.linkedin.com/jobs/view/${idMatch[1]}/`
+      : sanitizeHttpUrl(rawHref.split('?')[0]);
+
+    if (!canonicalUrl) continue;
+    const dedupeId = idMatch?.[1] || canonicalUrl;
+    if (seenIds.has(dedupeId)) continue;
+    seenIds.add(dedupeId);
+
+    const title = stripHtml(titleMatch[1]).replace(/\s+/g, ' ').trim();
+    const company = companyMatch?.[1] ? stripHtml(companyMatch[1]).replace(/\s+/g, ' ').trim() : 'Empresa no LinkedIn';
+    const location = locMatch?.[1] ? stripHtml(locMatch[1]).replace(/\s+/g, ' ').trim() : '';
+    const publishedAt = timeMatch?.[1] ? timeMatch[1].trim() : '';
+
+    if (!title || title.includes('***')) continue;
+
+    const detected = detectWorkMode(location, title, '');
+    const workMode = detected !== 'unknown' ? detected : fallbackWorkMode;
+
+    jobs.push({
+      title,
+      company,
+      location,
+      workMode,
+      url: canonicalUrl,
+      applyUrl: canonicalUrl,
+      publishedAt,
+      description: '',
+      tags: ['LinkedIn'],
+      detailsLoaded: false,
+    });
+  }
+
+  return jobs;
+}
+
+export async function fetchLinkedInSource(
+  source: SourceConfig,
+  config: SearchConfig
+): Promise<{ jobs: RawJob[]; searchUrl: string }> {
+  const primaryUrl = buildLinkedInSearchUrl(config, { targetOverride: source.target });
+  const fallbackQuery = (config.keywords[0] || 'Desenvolvedor').trim();
+  const fallbackUrl = buildLinkedInSearchUrl(config, { targetOverride: fallbackQuery });
+  const fallbackMode: WorkMode = config.workModes.length === 1 ? config.workModes[0] : 'unknown';
+
+  const attempts = [primaryUrl, primaryUrl, fallbackUrl];
+  let lastStatus = 0;
+
+  for (let i = 0; i < attempts.length; i += 1) {
+    const url = attempts[i];
+    const res = await httpFetch(url, { timeoutMs: 16000 });
+    lastStatus = res.status;
+    if (res.ok && res.text.length > 1000) {
+      const jobs = parseLinkedInSearchHtml(res.text, fallbackMode);
+      if (jobs.length > 0 || i === attempts.length - 1) {
+        return { jobs, searchUrl: url };
+      }
+    }
+    if (res.status === 429 && i < attempts.length - 1) {
+      await sleep(1400 + i * 1200);
+      continue;
+    }
+    if (!res.ok) break;
+  }
+
+  throw new Error(
+    lastStatus === 429
+      ? 'LinkedIn limitou temporariamente as requisições (HTTP 429). Aguarde alguns instantes ou abra a busca direta no navegador.'
+      : `LinkedIn retornou HTTP ${lastStatus || 'erro de rede'}.`
+  );
+}
+
+export async function fetchLinkedInJobDetails(jobUrl: string): Promise<{
+  description: string;
+  contactEmail: string;
+  applyUrl?: string;
+  workMode?: WorkMode;
+}> {
+  const cleanUrl = sanitizeHttpUrl(jobUrl);
+  if (!cleanUrl) throw new Error('URL inválida.');
+
+  const res = await httpFetch(cleanUrl, { timeoutMs: 15000 });
+  if (!res.ok) {
+    throw new Error(`Não foi possível carregar detalhes (HTTP ${res.status}).`);
+  }
+
+  const html = res.text;
+  let description = '';
+  let applyUrl = '';
+
+  // 1. Try JSON-LD JobPosting embedded in public LinkedIn job page
+  const ldMatches = html.matchAll(/<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi);
+  for (const m of ldMatches) {
+    try {
+      const parsed = JSON.parse(m[1].trim());
+      const items = Array.isArray(parsed) ? parsed : [parsed];
+      for (const item of items) {
+        if (item?.['@type'] === 'JobPosting' && typeof item.description === 'string') {
+          description = stripHtml(item.description);
+        }
+      }
+    } catch {
+      // ignore invalid JSON-LD
+    }
+  }
+
+  // 2. Fallback to LinkedIn public markup div
+  if (!description) {
+    const descMatch = html.match(
+      /<div[^>]+class="[^"]*show-more-less-html__markup[^"]*"[^>]*>([\s\S]*?)<\/div>/i
+    );
+    if (descMatch?.[1]) {
+      description = stripHtml(descMatch[1]);
+    }
+  }
+
+  // 3. Look for public external apply URL (if present in code block)
+  const applyCodeMatch = html.match(/id="applyUrl"[^>]*><!--\s*"([^"]+)"\s*-->/i);
+  if (applyCodeMatch?.[1]) {
+    try {
+      const decoded = decodeURIComponent(decodeHtmlEntities(applyCodeMatch[1]));
+      const urlParam = new URL(decoded).searchParams.get('url');
+      applyUrl = sanitizeHttpUrl(urlParam || decoded);
+    } catch {
+      applyUrl = sanitizeHttpUrl(decodeHtmlEntities(applyCodeMatch[1]));
+    }
+  }
+
+  const contactEmail = extractContactEmail(description || html);
+  const workMode = detectWorkMode('', '', description);
+
+  return {
+    description: description.slice(0, 8000),
+    contactEmail,
+    applyUrl: applyUrl || undefined,
+    workMode: workMode !== 'unknown' ? workMode : undefined,
+  };
+}

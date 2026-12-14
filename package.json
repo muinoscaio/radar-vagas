@@ -1,0 +1,35 @@
+{
+  "name": "radar-vagas",
+  "version": "1.0.0",
+  "description": "Buscador local e painel de acompanhamento de vagas (LinkedIn público, Greenhouse, Lever, Ashby, portais remotos e crawler de URLs customizadas) — 100% local e open-source.",
+  "type": "module",
+  "main": "dist/server.js",
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "build": "tsc",
+    "start": "npm run build && node dist/server.js",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "keywords": [
+    "jobs",
+    "vagas",
+    "linkedin",
+    "greenhouse",
+    "lever",
+    "ashby",
+    "job-tracker",
+    "crawler",
+    "typescript"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vitest": "^5.1.2"
+  }
+}

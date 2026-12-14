@@ -1,0 +1,368 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Radar de Vagas — Buscador e Painel Local</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="wrap topbar__in">
+      <div class="brand">
+        <span class="brand__dot" aria-hidden="true"></span>
+        <div>
+          <h1>Radar de Vagas</h1>
+          <p class="brand__sub">100% local · LinkedIn público + ATS + Crawler de URLs</p>
+        </div>
+      </div>
+
+      <div class="topbar__actions">
+        <button type="button" class="btn btn--pri" id="btn-crawl-top">
+          <span class="btn__icon">↻</span> Buscar vagas agora
+        </button>
+        <button type="button" class="btn" id="btn-open-manual">+ Vaga manual</button>
+        <a class="btn" href="/api/export.csv" download>Exportar CSV</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap main">
+    <!-- KPI bar -->
+    <section class="stats" aria-label="Resumo">
+      <div class="stat">
+        <span class="stat__label">Total</span>
+        <strong class="stat__val" id="stat-total">0</strong>
+      </div>
+      <div class="stat">
+        <span class="stat__label">Novas</span>
+        <strong class="stat__val stat--cyan" id="stat-new">0</strong>
+      </div>
+      <div class="stat">
+        <span class="stat__label">Salvas</span>
+        <strong class="stat__val stat--amber" id="stat-saved">0</strong>
+      </div>
+      <div class="stat">
+        <span class="stat__label">Candidatadas</span>
+        <strong class="stat__val stat--lime" id="stat-applied">0</strong>
+      </div>
+      <div class="stat">
+        <span class="stat__label">Entrevistas</span>
+        <strong class="stat__val stat--violet" id="stat-interview">0</strong>
+      </div>
+      <div class="stat stat--wide">
+        <span class="stat__label">Última busca</span>
+        <strong class="stat__val stat__val--sm" id="stat-lastrun">Ainda não executada</strong>
+      </div>
+    </section>
+
+    <!-- Tabs -->
+    <nav class="tabs" role="tablist" aria-label="Seções">
+      <button type="button" class="tab is-active" role="tab" data-tab="jobs" aria-selected="true">
+        Painel de Vagas <span class="tab__badge" id="badge-jobs">0</span>
+      </button>
+      <button type="button" class="tab" role="tab" data-tab="search" aria-selected="false">
+        Palavras-chave &amp; Filtros
+      </button>
+      <button type="button" class="tab" role="tab" data-tab="sources" aria-selected="false">
+        Fontes &amp; URLs <span class="tab__badge" id="badge-sources">0</span>
+      </button>
+      <button type="button" class="tab" role="tab" data-tab="profile" aria-selected="false">
+        Meu Perfil &amp; E-mail
+      </button>
+    </nav>
+
+    <!-- Crawl progress / last report banner -->
+    <section id="crawl-banner" class="banner is-hidden" aria-live="polite"></section>
+
+    <!-- TAB 1: JOBS -->
+    <section class="panel" id="tab-jobs" role="tabpanel">
+      <div class="toolbar">
+        <input type="search" id="filter-q" class="input input--search" placeholder="Filtrar por cargo, empresa, tecnologia ou cidade...">
+        <select id="filter-source" class="select" aria-label="Filtrar por fonte">
+          <option value="">Todas as fontes</option>
+        </select>
+        <select id="filter-mode" class="select" aria-label="Filtrar por modalidade">
+          <option value="">Todas modalidades</option>
+          <option value="remote">Remoto</option>
+          <option value="hybrid">Híbrido</option>
+          <option value="onsite">Presencial</option>
+          <option value="unknown">Não informada</option>
+        </select>
+        <select id="filter-sort" class="select" aria-label="Ordenar por">
+          <option value="score">Maior aderência</option>
+          <option value="recent">Mais recentes</option>
+          <option value="company">Empresa (A–Z)</option>
+        </select>
+      </div>
+
+      <div class="subbar">
+        <div class="pills" id="status-pills" role="group" aria-label="Filtrar por status">
+          <button type="button" class="pill is-active" data-status="all">Todas</button>
+          <button type="button" class="pill" data-status="new">Novas</button>
+          <button type="button" class="pill" data-status="saved">Salvas</button>
+          <button type="button" class="pill" data-status="applied">Candidatadas</button>
+          <button type="button" class="pill" data-status="interview">Entrevista</button>
+          <button type="button" class="pill" data-status="rejected">Recusadas</button>
+          <button type="button" class="pill" data-status="ignored">Ignoradas</button>
+        </div>
+
+        <div class="subbar__links">
+          <a id="link-li-direct" class="link-chip" href="https://www.linkedin.com/jobs/" target="_blank" rel="noopener noreferrer">
+            Abrir busca no LinkedIn ↗
+          </a>
+          <a id="link-li-easy" class="link-chip link-chip--accent" href="https://www.linkedin.com/jobs/" target="_blank" rel="noopener noreferrer">
+            LinkedIn Easy Apply ↗
+          </a>
+          <button type="button" class="link-chip link-chip--danger" id="btn-clear-new" title="Remove vagas novas/ignoradas mantendo salvas e candidatadas">
+            Limpar não salvas
+          </button>
+        </div>
+      </div>
+
+      <div id="jobs-list" class="jobs-list"></div>
+    </section>
+
+    <!-- TAB 2: SEARCH CONFIG -->
+    <section class="panel is-hidden" id="tab-search" role="tabpanel">
+      <div class="card form-card">
+        <h2>O que você quer procurar?</h2>
+        <p class="muted">
+          Essas palavras guiam a busca no LinkedIn público e calculam a pontuação de aderência (0–100%) em todas as fontes ativas.
+        </p>
+
+        <form id="form-search" class="form-grid">
+          <label class="field field--full">
+            <span>Palavras-chave desejadas (separadas por vírgula)</span>
+            <input type="text" id="cfg-keywords" class="input" placeholder="Ex.: Node.js, TypeScript, React, PHP, Full Stack">
+            <small>Dica: use 3 a 6 termos principais da sua stack para resultados mais precisos.</small>
+          </label>
+
+          <label class="field field--full">
+            <span>Palavras para excluir / ignorar (opcional, separadas por vírgula)</span>
+            <input type="text" id="cfg-exclude" class="input" placeholder="Ex.: Estágio, C#, .NET, Kotlin, Presencial SP">
+            <small>Qualquer vaga com esses termos no título ou descrição será filtrada automaticamente.</small>
+          </label>
+
+          <label class="field">
+            <span>Localidade (usada na busca do LinkedIn e no bônus de score)</span>
+            <input type="text" id="cfg-location" class="input" placeholder="Ex.: Curitiba, Paraná, Brasil ou Brasil">
+          </label>
+
+          <label class="field">
+            <span>Período no LinkedIn</span>
+            <select id="cfg-time" class="select">
+              <option value="r86400">Últimas 24 horas</option>
+              <option value="r604800">Última semana</option>
+              <option value="r2592000">Último mês</option>
+              <option value="">Qualquer data</option>
+            </select>
+          </label>
+
+          <fieldset class="field">
+            <legend>Modalidades aceitas</legend>
+            <div class="checks">
+              <label class="check"><input type="checkbox" name="workMode" value="remote"> Remoto</label>
+              <label class="check"><input type="checkbox" name="workMode" value="hybrid"> Híbrido</label>
+              <label class="check"><input type="checkbox" name="workMode" value="onsite"> Presencial</label>
+            </div>
+          </fieldset>
+
+          <label class="field">
+            <span>Aderência mínima para entrar no painel: <strong id="cfg-minscore-val">15%</strong></span>
+            <input type="range" id="cfg-minscore" min="0" max="80" step="5" value="15">
+          </label>
+
+          <div class="field field--full form-actions">
+            <button type="submit" class="btn">Salvar configurações</button>
+            <button type="button" class="btn btn--pri" id="btn-save-and-crawl">Salvar e buscar vagas agora</button>
+          </div>
+        </form>
+      </div>
+    </section>
+
+    <!-- TAB 3: SOURCES & URLS -->
+    <section class="panel is-hidden" id="tab-sources" role="tabpanel">
+      <div class="sources-layout">
+        <div class="card">
+          <div class="card__head">
+            <div>
+              <h2>Fontes e URLs configuradas</h2>
+              <p class="muted">Ative, pause ou remova onde o buscador procura. Tudo roda direto da sua máquina.</p>
+            </div>
+          </div>
+          <div id="sources-list" class="sources-list"></div>
+        </div>
+
+        <div class="card">
+          <h2>Adicionar nova fonte / URL</h2>
+          <p class="muted">Adicione novas empresas do Greenhouse, Lever, Ashby, buscas extras do LinkedIn ou qualquer URL de carreiras/RSS.</p>
+          <form id="form-add-source" class="form-stack">
+            <label class="field">
+              <span>Tipo de fonte</span>
+              <select id="src-type" class="select">
+                <option value="greenhouse">Greenhouse (slug ou URL da empresa)</option>
+                <option value="lever">Lever (slug ou URL da empresa)</option>
+                <option value="ashby">Ashby (slug ou URL da empresa)</option>
+                <option value="linkedin">LinkedIn (busca pública extra)</option>
+                <option value="custom-url">URL Customizada / Página de Carreiras / RSS</option>
+              </select>
+            </label>
+
+            <label class="field">
+              <span>Nome da fonte</span>
+              <input type="text" id="src-label" class="input" required placeholder="Ex.: Greenhouse · Nubank ou Carreiras Empresa X">
+            </label>
+
+            <label class="field">
+              <span id="src-target-label">Slug da empresa ou URL do board</span>
+              <input type="text" id="src-target" class="input" required placeholder="Ex.: ebanx ou https://job-boards.greenhouse.io/ebanx">
+              <small id="src-target-hint">Abra uma vaga da empresa no Greenhouse/Lever/Ashby e copie o nome que vem depois da barra na URL.</small>
+            </label>
+
+            <label class="field">
+              <span>Observação (opcional)</span>
+              <input type="text" id="src-note" class="input" placeholder="Ex.: Vagas híbridas em Curitiba">
+            </label>
+
+            <button type="submit" class="btn btn--pri">+ Adicionar fonte</button>
+          </form>
+
+          <div class="help-box">
+            <h3>Como o buscador funciona?</h3>
+            <ul>
+              <li><strong>LinkedIn Público:</strong> consulta páginas públicas de busca sem precisar de login ou cookies (zero risco para sua conta). Ao clicar em <em>Detalhes</em>, carrega a descrição completa e procura e-mails de contato.</li>
+              <li><strong>Greenhouse / Lever / Ashby:</strong> consomem as APIs públicas oficiais de cada empresa em JSON limpo.</li>
+              <li><strong>URL Customizada:</strong> faz crawler leve lendo feeds <code>RSS/Atom</code>, metadados <code>schema.org/JobPosting</code> (JSON-LD) ou links de vagas na página.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: PROFILE & EMAIL TEMPLATE -->
+    <section class="panel is-hidden" id="tab-profile" role="tabpanel">
+      <div class="card form-card">
+        <h2>Seu perfil e mensagem de candidatura</h2>
+        <p class="muted">
+          Usado para preencher automaticamente o botão <strong>Enviar e-mail</strong> e <strong>Copiar pitch</strong> de cada vaga.
+          Estes dados ficam apenas no arquivo local <code>data/state.json</code> (ignorado pelo Git).
+        </p>
+
+        <form id="form-profile" class="form-grid">
+          <label class="field">
+            <span>Seu nome</span>
+            <input type="text" id="prof-name" class="input" placeholder="Ex.: Maria Silva">
+          </label>
+          <label class="field">
+            <span>Cargo / título profissional</span>
+            <input type="text" id="prof-role" class="input" placeholder="Ex.: Desenvolvedora Full Stack">
+          </label>
+          <label class="field">
+            <span>Seu e-mail de contato</span>
+            <input type="email" id="prof-email" class="input" placeholder="voce@seudominio.com">
+          </label>
+          <label class="field">
+            <span>Portfólio / GitHub</span>
+            <input type="url" id="prof-portfolio" class="input" placeholder="https://seu-site.dev">
+          </label>
+          <label class="field field--full">
+            <span>Seu LinkedIn</span>
+            <input type="url" id="prof-linkedin" class="input" placeholder="https://www.linkedin.com/in/seu-perfil">
+          </label>
+          <label class="field field--full">
+            <span>Template de mensagem / e-mail</span>
+            <textarea id="prof-pitch" class="textarea" rows="7"></textarea>
+            <small>Variáveis disponíveis: <code>{{vaga}}</code>, <code>{{empresa}}</code>, <code>{{nome}}</code>, <code>{{cargo}}</code>, <code>{{email}}</code>, <code>{{portfolio}}</code>, <code>{{linkedin}}</code></small>
+          </label>
+          <div class="field field--full form-actions">
+            <button type="submit" class="btn btn--pri">Salvar perfil</button>
+          </div>
+        </form>
+      </div>
+    </section>
+  </main>
+
+  <!-- Modal: Add manual job -->
+  <dialog id="modal-manual" class="modal">
+    <form id="form-manual" class="modal__box">
+      <div class="modal__head">
+        <h3>Adicionar vaga manualmente</h3>
+        <button type="button" class="icon-btn" id="btn-close-manual" aria-label="Fechar">✕</button>
+      </div>
+      <p class="muted">Cole qualquer link (Gupy, Sólides, Recrutei, indicação, e-mail) para acompanhar junto com as vagas encontradas.</p>
+      <div class="form-grid">
+        <label class="field field--full">
+          <span>Título da vaga *</span>
+          <input type="text" id="man-title" class="input" required placeholder="Ex.: Desenvolvedor(a) Full Stack Node.js / React">
+        </label>
+        <label class="field">
+          <span>Empresa</span>
+          <input type="text" id="man-company" class="input" placeholder="Ex.: Empresa X">
+        </label>
+        <label class="field">
+          <span>Localidade</span>
+          <input type="text" id="man-location" class="input" placeholder="Ex.: Curitiba, PR (Híbrido)">
+        </label>
+        <label class="field field--full">
+          <span>Link da vaga *</span>
+          <input type="url" id="man-url" class="input" required placeholder="https://...">
+        </label>
+        <label class="field">
+          <span>Modalidade</span>
+          <select id="man-mode" class="select">
+            <option value="unknown">Detectar automaticamente</option>
+            <option value="remote">Remoto</option>
+            <option value="hybrid">Híbrido</option>
+            <option value="onsite">Presencial</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>E-mail do recrutador (opcional)</span>
+          <input type="email" id="man-email" class="input" placeholder="vagas@empresa.com">
+        </label>
+        <label class="field field--full">
+          <span>Anotações</span>
+          <textarea id="man-notes" class="textarea" rows="3" placeholder="Ex.: Indicação, pretensão, prazo..."></textarea>
+        </label>
+      </div>
+      <div class="modal__foot">
+        <button type="button" class="btn" id="btn-cancel-manual">Cancelar</button>
+        <button type="submit" class="btn btn--pri">Salvar no painel</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Modal: Send Email / Copy Pitch -->
+  <dialog id="modal-pitch" class="modal">
+    <div class="modal__box">
+      <div class="modal__head">
+        <h3 id="pitch-modal-title">Enviar candidatura / mensagem</h3>
+        <button type="button" class="icon-btn" id="btn-close-pitch" aria-label="Fechar">✕</button>
+      </div>
+      <div class="form-stack">
+        <label class="field">
+          <span>E-mail de destino (se houver)</span>
+          <input type="email" id="pitch-email" class="input" placeholder="vagas@empresa.com (opcional — salve para abrir no app de e-mail)">
+        </label>
+        <label class="field">
+          <span>Assunto</span>
+          <input type="text" id="pitch-subject" class="input">
+        </label>
+        <label class="field">
+          <span>Mensagem pronta (pode editar antes de enviar ou copiar)</span>
+          <textarea id="pitch-body" class="textarea" rows="8"></textarea>
+        </label>
+      </div>
+      <div class="modal__foot">
+        <button type="button" class="btn" id="btn-copy-pitch">Copiar mensagem</button>
+        <a id="btn-mailto-go" class="btn btn--pri" href="#">Abrir no meu e-mail ✉</a>
+      </div>
+    </div>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

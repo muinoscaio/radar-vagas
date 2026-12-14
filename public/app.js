@@ -1,0 +1,736 @@
+(() => {
+  let state = null;
+  let activeStatus = 'all';
+  let openDetails = new Set();
+  let activePitchJobId = null;
+
+  const $ = (sel, ctx = document) => ctx.querySelector(sel);
+  const $$ = (sel, ctx = document) => [...ctx.querySelectorAll(sel)];
+
+  const MODE_LABEL = {
+    remote: 'Remoto',
+    hybrid: 'Híbrido',
+    onsite: 'Presencial',
+    unknown: 'Modalidade n/d',
+  };
+
+  const STATUS_OPTIONS = [
+    ['new', 'Nova'],
+    ['saved', 'Salva'],
+    ['applied', 'Candidatada'],
+    ['interview', 'Entrevista'],
+    ['rejected', 'Recusada'],
+    ['ignored', 'Ignorada'],
+  ];
+
+  const SOURCE_HINTS = {
+    greenhouse: [
+      'Slug da empresa ou URL do board Greenhouse',
+      'Ex.: ebanx, gympass, brex, quintoandar (ou cole https://job-boards.greenhouse.io/empresa)',
+    ],
+    lever: [
+      'Slug da empresa ou URL do board Lever',
+      'Ex.: jobgether (ou cole https://jobs.lever.co/empresa)',
+    ],
+    ashby: [
+      'Slug da empresa ou URL do board Ashby',
+      'Ex.: savvy, supabase (ou cole https://jobs.ashbyhq.com/empresa)',
+    ],
+    linkedin: [
+      'Termo de busca extra no LinkedIn',
+      'Ex.: "PHP Laravel" ou "Node.js NestJS" (usa a mesma localidade e modalidade configuradas)',
+    ],
+    'custom-url': [
+      'URL completa da página de carreiras ou feed RSS',
+      'Ex.: https://empresa.com/carreiras ou https://portal.com/vagas.rss',
+    ],
+  };
+
+  let toastTimer = null;
+  function toast(msg) {
+    const el = $('#toast');
+    el.textContent = msg;
+    el.classList.add('is-on');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('is-on'), 3200);
+  }
+
+  function esc(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  async function api(path, options = {}) {
+    const res = await fetch(path, {
+      headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+      ...options,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `Erro HTTP ${res.status}`);
+    return data;
+  }
+
+  function formatDate(iso) {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
+    return d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: '2-digit' });
+  }
+
+  function formatDateTime(iso) {
+    if (!iso) return 'Ainda não executada';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return iso;
+    return d.toLocaleString('pt-BR', {
+      day: '2-digit',
+      month: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  }
+
+  function buildPitchText(job) {
+    const p = state.profile || {};
+    const tpl = p.pitchTemplate || '';
+    return tpl
+      .replace(/\{\{vaga\}\}/g, job.title || '')
+      .replace(/\{\{empresa\}\}/g, job.company || '')
+      .replace(/\{\{nome\}\}/g, p.name || '[Seu Nome]')
+      .replace(/\{\{cargo\}\}/g, p.role || 'Desenvolvedor(a)')
+      .replace(/\{\{email\}\}/g, p.email || '')
+      .replace(/\{\{portfolio\}\}/g, p.portfolioUrl || '[Seu portfólio]')
+      .replace(/\{\{linkedin\}\}/g, p.linkedinUrl || '[Seu LinkedIn]');
+  }
+
+  function buildMailtoHref(email, subject, body) {
+    const params = new URLSearchParams();
+    if (subject) params.set('subject', subject);
+    if (body) params.set('body', body);
+    return `mailto:${encodeURIComponent(email)}?${params.toString().replace(/\+/g, '%20')}`;
+  }
+
+  function renderStats() {
+    const jobs = state.jobs || [];
+    const byStatus = { new: 0, saved: 0, applied: 0, interview: 0 };
+    for (const j of jobs) {
+      if (j.status in byStatus) byStatus[j.status] += 1;
+    }
+    $('#stat-total').textContent = String(jobs.length);
+    $('#stat-new').textContent = String(byStatus.new);
+    $('#stat-saved').textContent = String(byStatus.saved);
+    $('#stat-applied').textContent = String(byStatus.applied);
+    $('#stat-interview').textContent = String(byStatus.interview);
+    $('#stat-lastrun').textContent = state.lastRun ? formatDateTime(state.lastRun.ranAt) : 'Ainda não executada';
+
+    $('#badge-jobs').textContent = String(jobs.length);
+    $('#badge-sources').textContent = String((state.sources || []).filter((s) => s.enabled).length);
+
+    if (state.helpers) {
+      $('#link-li-direct').href = state.helpers.linkedInSearchUrl;
+      $('#link-li-easy').href = state.helpers.linkedInEasyApplyUrl;
+    }
+  }
+
+  function renderBanner(report) {
+    const el = $('#crawl-banner');
+    if (!report) {
+      el.classList.add('is-hidden');
+      return;
+    }
+    el.classList.remove('is-hidden');
+    el.innerHTML = `
+      <div class="banner__top">
+        <div>
+          <strong>Última varredura (${esc(formatDateTime(report.ranAt))}):</strong>
+          ${report.totalFound} vagas lidas · <strong>${report.totalKept}</strong> compatíveis com seus filtros
+          (${report.newAdded} novas · ${report.updated} atualizadas)
+        </div>
+        <button type="button" class="icon-btn" id="btn-hide-banner" aria-label="Fechar aviso">✕</button>
+      </div>
+      <div class="banner__sources">
+        ${report.sources
+          .map(
+            (s) => `
+          <span class="src-pill ${s.ok ? 'src-pill--ok' : 'src-pill--err'}" title="${esc(s.error || `${s.durationMs} ms`)}">
+            ${esc(s.sourceLabel)}: ${s.ok ? `${s.kept}/${s.found}` : `erro (${esc(s.error || 'falha')})`}
+          </span>`
+          )
+          .join('')}
+      </div>
+    `;
+    $('#btn-hide-banner')?.addEventListener('click', () => el.classList.add('is-hidden'));
+  }
+
+  function renderSourceFilterOptions() {
+    const sel = $('#filter-source');
+    const current = sel.value;
+    const labels = [...new Set((state.jobs || []).map((j) => j.sourceLabel))].sort();
+    sel.innerHTML = `<option value="">Todas as fontes</option>${labels
+      .map((l) => `<option value="${esc(l)}">${esc(l)}</option>`)
+      .join('')}`;
+    if (labels.includes(current)) sel.value = current;
+  }
+
+  function getFilteredJobs() {
+    const q = ($('#filter-q').value || '').trim().toLowerCase();
+    const src = $('#filter-source').value;
+    const mode = $('#filter-mode').value;
+    const sort = $('#filter-sort').value;
+
+    let list = (state.jobs || []).filter((j) => {
+      if (activeStatus !== 'all' && j.status !== activeStatus) return false;
+      if (src && j.sourceLabel !== src) return false;
+      if (mode && j.workMode !== mode) return false;
+      if (q) {
+        const hay = `${j.title} ${j.company} ${j.location} ${j.description} ${j.notes} ${j.matchedKeywords.join(' ')}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    list = [...list];
+    if (sort === 'recent') {
+      list.sort((a, b) => (b.publishedAt || b.foundAt).localeCompare(a.publishedAt || a.foundAt));
+    } else if (sort === 'company') {
+      list.sort((a, b) => a.company.localeCompare(b.company, 'pt-BR'));
+    } else {
+      list.sort((a, b) => b.score - a.score || b.foundAt.localeCompare(a.foundAt));
+    }
+    return list;
+  }
+
+  function renderJobs() {
+    const container = $('#jobs-list');
+    const jobs = getFilteredJobs();
+
+    if (jobs.length === 0) {
+      const hasAny = (state.jobs || []).length > 0;
+      container.innerHTML = `
+        <div class="empty">
+          <h3>${hasAny ? 'Nenhuma vaga com esses filtros' : 'Nenhuma vaga coletada ainda'}</h3>
+          <p>${
+            hasAny
+              ? 'Tente limpar a busca ou trocar a aba de status.'
+              : 'Configure suas palavras-chave na aba "Palavras-chave & Filtros" (ou use as padrões) e clique em "Buscar vagas agora" para varrer LinkedIn público, Greenhouse, Lever, Ashby e portais remotos.'
+          }</p>
+          ${
+            hasAny
+              ? ''
+              : '<button type="button" class="btn btn--pri" id="btn-empty-crawl">↻ Buscar vagas agora</button>'
+          }
+        </div>
+      `;
+      $('#btn-empty-crawl')?.addEventListener('click', runCrawlFromUi);
+      return;
+    }
+
+    container.innerHTML = jobs
+      .map((j) => {
+        const isOpen = openDetails.has(j.id);
+        const scoreCls = j.score >= 70 ? 'badge--score-hi' : j.score >= 40 ? 'badge--score-mid' : '';
+        const modeCls = j.workMode !== 'unknown' ? `badge--${j.workMode}` : '';
+        const emailLabel = j.contactEmail ? 'Enviar e-mail ✉' : 'E-mail / Pitch ✉';
+
+        return `
+          <article class="job-card job-card--${esc(j.status)}" data-id="${esc(j.id)}">
+            <div class="job-head">
+              <div>
+                <h3 class="job-title">
+                  <a href="${esc(j.url)}" target="_blank" rel="noopener noreferrer">${esc(j.title)}</a>
+                </h3>
+                <div class="job-company">
+                  <strong>${esc(j.company)}</strong>
+                  ${j.location ? ` · ${esc(j.location)}` : ''}
+                  ${j.publishedAt ? ` · ${esc(formatDate(j.publishedAt))}` : ''}
+                  ${j.salary ? ` · <strong>${esc(j.salary)}</strong>` : ''}
+                </div>
+                <div class="job-meta">
+                  <span class="badge ${scoreCls}">${j.score}% match</span>
+                  <span class="badge ${modeCls}">${esc(MODE_LABEL[j.workMode] || 'n/d')}</span>
+                  <span class="badge">${esc(j.sourceLabel)}</span>
+                  ${j.contactEmail ? `<span class="badge badge--email">✉ ${esc(j.contactEmail)}</span>` : ''}
+                  ${(j.matchedKeywords || [])
+                    .slice(0, 5)
+                    .map((kw) => `<span class="badge badge--kw">${esc(kw)}</span>`)
+                    .join('')}
+                </div>
+              </div>
+
+              <div class="job-actions">
+                <a class="btn btn--pri btn--sm" href="${esc(j.applyUrl || j.url)}" target="_blank" rel="noopener noreferrer" data-act="open-apply">
+                  Candidatar-se ↗
+                </a>
+                <button type="button" class="btn btn--email btn--sm" data-act="open-pitch">
+                  ${emailLabel}
+                </button>
+                <button type="button" class="btn btn--sm" data-act="toggle-details">
+                  ${isOpen ? 'Ocultar' : j.detailsLoaded ? 'Detalhes' : 'Carregar detalhes'}
+                </button>
+                <select class="job-status-select" data-act="status" aria-label="Status da vaga">
+                  ${STATUS_OPTIONS.map(
+                    ([val, label]) =>
+                      `<option value="${val}" ${j.status === val ? 'selected' : ''}>${label}</option>`
+                  ).join('')}
+                </select>
+              </div>
+            </div>
+
+            ${
+              isOpen
+                ? `
+              <div class="job-details">
+                <div class="job-desc">${
+                  j.description
+                    ? esc(j.description)
+                    : 'Descrição ainda não carregada. Clique em "Recarregar detalhes" abaixo ou abra o link da vaga.'
+                }</div>
+                <div class="job-notes-row">
+                  <input type="text" class="input" data-field="notes" value="${esc(j.notes)}" placeholder="Suas anotações (pretensão, etapa, contato...)">
+                  <input type="email" class="input" data-field="email" value="${esc(j.contactEmail)}" placeholder="E-mail do recrutador (opcional)">
+                  <div class="job-actions">
+                    <button type="button" class="btn btn--sm" data-act="save-notes">Salvar nota</button>
+                    <button type="button" class="btn btn--sm" data-act="reload-details">↻ Ler página</button>
+                    <button type="button" class="btn btn--sm btn--ghost-danger" data-act="delete-job">Excluir</button>
+                  </div>
+                </div>
+              </div>
+            `
+                : ''
+            }
+          </article>
+        `;
+      })
+      .join('');
+  }
+
+  function renderSearchForm() {
+    const s = state.search;
+    $('#cfg-keywords').value = (s.keywords || []).join(', ');
+    $('#cfg-exclude').value = (s.excludeKeywords || []).join(', ');
+    $('#cfg-location').value = s.location || '';
+    $('#cfg-time').value = s.linkedinTimeRange || '';
+    $('#cfg-minscore').value = String(s.minScore ?? 15);
+    $('#cfg-minscore-val').textContent = `${s.minScore ?? 15}%`;
+    $$('input[name="workMode"]').forEach((cb) => {
+      cb.checked = (s.workModes || []).includes(cb.value);
+    });
+  }
+
+  function renderSources() {
+    const list = $('#sources-list');
+    list.innerHTML = (state.sources || [])
+      .map(
+        (s) => `
+      <div class="source-row" data-src-id="${esc(s.id)}">
+        <div class="source-row__info">
+          <div class="source-row__title">
+            <span>${esc(s.label)}</span>
+            <span class="badge">${esc(s.type)}</span>
+          </div>
+          <div class="source-row__target">${esc(s.target)}</div>
+          ${s.note ? `<div class="source-row__note">${esc(s.note)}</div>` : ''}
+        </div>
+        <div class="source-row__ctrl">
+          <label class="check">
+            <input type="checkbox" data-act="toggle-src" ${s.enabled ? 'checked' : ''}>
+            <span>${s.enabled ? 'Ativa' : 'Pausada'}</span>
+          </label>
+          <button type="button" class="btn btn--sm btn--ghost-danger" data-act="del-src">Remover</button>
+        </div>
+      </div>`
+      )
+      .join('');
+  }
+
+  function renderProfileForm() {
+    const p = state.profile || {};
+    $('#prof-name').value = p.name || '';
+    $('#prof-role').value = p.role || '';
+    $('#prof-email').value = p.email || '';
+    $('#prof-portfolio').value = p.portfolioUrl || '';
+    $('#prof-linkedin').value = p.linkedinUrl || '';
+    $('#prof-pitch').value = p.pitchTemplate || '';
+  }
+
+  function renderAll() {
+    renderStats();
+    renderSourceFilterOptions();
+    renderJobs();
+    renderSearchForm();
+    renderSources();
+    renderProfileForm();
+    if (state.lastRun) renderBanner(state.lastRun);
+  }
+
+  async function loadState() {
+    state = await api('/api/state');
+    renderAll();
+  }
+
+  async function saveSearchConfig() {
+    const workModes = $$('input[name="workMode"]:checked').map((cb) => cb.value);
+    state = await api('/api/search', {
+      method: 'PUT',
+      body: JSON.stringify({
+        keywords: $('#cfg-keywords').value,
+        excludeKeywords: $('#cfg-exclude').value,
+        location: $('#cfg-location').value,
+        linkedinTimeRange: $('#cfg-time').value,
+        workModes,
+        minScore: Number($('#cfg-minscore').value),
+      }),
+    });
+    renderAll();
+  }
+
+  async function runCrawlFromUi() {
+    const btnTop = $('#btn-crawl-top');
+    const btn2 = $('#btn-save-and-crawl');
+    btnTop.disabled = true;
+    btn2.disabled = true;
+    btnTop.textContent = 'Buscando vagas...';
+
+    const banner = $('#crawl-banner');
+    banner.classList.remove('is-hidden');
+    banner.innerHTML = '<strong>Varrendo LinkedIn público, Greenhouse, Lever, Ashby e portais ativos...</strong> Aguarde alguns segundos.';
+
+    try {
+      const res = await api('/api/crawl', { method: 'POST' });
+      state = res.state;
+      renderAll();
+      renderBanner(res.report);
+      toast(`Busca concluída: ${res.report.newAdded} novas vagas adicionadas!`);
+      switchTab('jobs');
+    } catch (err) {
+      toast(err.message);
+      banner.innerHTML = `<strong>Erro na busca:</strong> ${esc(err.message)}`;
+    } finally {
+      btnTop.disabled = false;
+      btn2.disabled = false;
+      btnTop.innerHTML = '<span class="btn__icon">↻</span> Buscar vagas agora';
+    }
+  }
+
+  function switchTab(name) {
+    $$('.tab').forEach((t) => {
+      const on = t.dataset.tab === name;
+      t.classList.toggle('is-active', on);
+      t.setAttribute('aria-selected', String(on));
+    });
+    $$('.panel').forEach((p) => {
+      p.classList.toggle('is-hidden', p.id !== `tab-${name}`);
+    });
+  }
+
+  function openPitchModal(job) {
+    activePitchJobId = job.id;
+    const subject = `Candidatura — ${job.title}${state.profile?.name ? ` — ${state.profile.name}` : ''}`;
+    const body = buildPitchText(job);
+    $('#pitch-modal-title').textContent = `${job.company} — ${job.title}`;
+    $('#pitch-email').value = job.contactEmail || '';
+    $('#pitch-subject').value = subject;
+    $('#pitch-body').value = body;
+    syncMailtoButton();
+    $('#modal-pitch').showModal();
+  }
+
+  function syncMailtoButton() {
+    const email = ($('#pitch-email').value || '').trim();
+    const subject = $('#pitch-subject').value || '';
+    const body = $('#pitch-body').value || '';
+    const btn = $('#btn-mailto-go');
+    if (email) {
+      btn.href = buildMailtoHref(email, subject, body);
+      btn.classList.remove('is-hidden');
+    } else {
+      btn.href = '#';
+      btn.classList.add('is-hidden');
+    }
+  }
+
+  // Event bindings
+  $$('.tab').forEach((tab) => tab.addEventListener('click', () => switchTab(tab.dataset.tab)));
+
+  $('#btn-crawl-top').addEventListener('click', runCrawlFromUi);
+
+  $('#status-pills').addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-status]');
+    if (!btn) return;
+    activeStatus = btn.dataset.status;
+    $$('#status-pills .pill').forEach((p) => p.classList.toggle('is-active', p === btn));
+    renderJobs();
+  });
+
+  ['#filter-q', '#filter-source', '#filter-mode', '#filter-sort'].forEach((sel) => {
+    $(sel).addEventListener('input', renderJobs);
+    $(sel).addEventListener('change', renderJobs);
+  });
+
+  $('#btn-clear-new').addEventListener('click', async () => {
+    if (!confirm('Remover todas as vagas com status "Nova" ou "Ignorada"? (Salvas, Candidatadas e Entrevistas serão mantidas.)')) {
+      return;
+    }
+    state = await api('/api/jobs/clear-new', { method: 'POST' });
+    openDetails.clear();
+    renderAll();
+    toast('Vagas não salvas removidas.');
+  });
+
+  // Delegated job card actions
+  $('#jobs-list').addEventListener('click', async (e) => {
+    const card = e.target.closest('.job-card');
+    if (!card) return;
+    const id = card.dataset.id;
+    const job = state.jobs.find((j) => j.id === id);
+    if (!job) return;
+
+    const btn = e.target.closest('[data-act]');
+    if (!btn) return;
+    const act = btn.dataset.act;
+
+    if (act === 'open-apply') {
+      if (job.status === 'new') {
+        toast('Vaga aberta em nova aba — quando enviar, mude o status para "Candidatada".');
+      }
+      return;
+    }
+
+    if (act === 'open-pitch') {
+      openPitchModal(job);
+      return;
+    }
+
+    if (act === 'toggle-details') {
+      if (openDetails.has(id)) {
+        openDetails.delete(id);
+        renderJobs();
+        return;
+      }
+      openDetails.add(id);
+      renderJobs();
+      if (!job.detailsLoaded) {
+        btn.disabled = true;
+        try {
+          const res = await api(`/api/jobs/${encodeURIComponent(id)}/details`, { method: 'POST' });
+          state = res.state;
+          renderAll();
+          toast(res.job.contactEmail ? `Detalhes carregados (e-mail encontrado: ${res.job.contactEmail})` : 'Detalhes da vaga carregados.');
+        } catch (err) {
+          toast(`Não foi possível ler a página: ${err.message}`);
+        }
+      }
+      return;
+    }
+
+    if (act === 'reload-details') {
+      btn.disabled = true;
+      try {
+        const res = await api(`/api/jobs/${encodeURIComponent(id)}/details`, { method: 'POST' });
+        state = res.state;
+        renderAll();
+        toast('Página da vaga atualizada.');
+      } catch (err) {
+        toast(err.message);
+      } finally {
+        btn.disabled = false;
+      }
+      return;
+    }
+
+    if (act === 'save-notes') {
+      const notes = card.querySelector('[data-field="notes"]')?.value || '';
+      const contactEmail = card.querySelector('[data-field="email"]')?.value || '';
+      const res = await api(`/api/jobs/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ notes, contactEmail }),
+      });
+      state = res.state;
+      renderAll();
+      toast('Anotações salvas.');
+      return;
+    }
+
+    if (act === 'delete-job') {
+      state = await api(`/api/jobs/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      openDetails.delete(id);
+      renderAll();
+      toast('Vaga removida.');
+    }
+  });
+
+  $('#jobs-list').addEventListener('change', async (e) => {
+    const sel = e.target.closest('select[data-act="status"]');
+    if (!sel) return;
+    const id = sel.closest('.job-card')?.dataset.id;
+    if (!id) return;
+    const res = await api(`/api/jobs/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status: sel.value }),
+    });
+    state = res.state;
+    renderAll();
+    toast('Status atualizado.');
+  });
+
+  // Search config form
+  $('#cfg-minscore').addEventListener('input', (e) => {
+    $('#cfg-minscore-val').textContent = `${e.target.value}%`;
+  });
+
+  $('#form-search').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      await saveSearchConfig();
+      toast('Filtros e palavras-chave salvos!');
+    } catch (err) {
+      toast(err.message);
+    }
+  });
+
+  $('#btn-save-and-crawl').addEventListener('click', async () => {
+    try {
+      await saveSearchConfig();
+      await runCrawlFromUi();
+    } catch (err) {
+      toast(err.message);
+    }
+  });
+
+  // Sources tab
+  $('#src-type').addEventListener('change', (e) => {
+    const [label, hint] = SOURCE_HINTS[e.target.value] || SOURCE_HINTS['custom-url'];
+    $('#src-target-label').textContent = label;
+    $('#src-target-hint').textContent = hint;
+  });
+
+  $('#form-add-source').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const res = await api('/api/sources', {
+        method: 'POST',
+        body: JSON.stringify({
+          type: $('#src-type').value,
+          label: $('#src-label').value,
+          target: $('#src-target').value,
+          note: $('#src-note').value,
+        }),
+      });
+      state = res.state;
+      $('#form-add-source').reset();
+      renderAll();
+      toast('Fonte adicionada!');
+    } catch (err) {
+      toast(err.message);
+    }
+  });
+
+  $('#sources-list').addEventListener('change', async (e) => {
+    const cb = e.target.closest('input[data-act="toggle-src"]');
+    if (!cb) return;
+    const id = cb.closest('.source-row')?.dataset.srcId;
+    if (!id) return;
+    state = await api(`/api/sources/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ enabled: cb.checked }),
+    });
+    renderAll();
+    toast(cb.checked ? 'Fonte ativada.' : 'Fonte pausada.');
+  });
+
+  $('#sources-list').addEventListener('click', async (e) => {
+    const btn = e.target.closest('button[data-act="del-src"]');
+    if (!btn) return;
+    const id = btn.closest('.source-row')?.dataset.srcId;
+    if (!id) return;
+    state = await api(`/api/sources/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    renderAll();
+    toast('Fonte removida.');
+  });
+
+  // Profile tab
+  $('#form-profile').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      state = await api('/api/profile', {
+        method: 'PUT',
+        body: JSON.stringify({
+          name: $('#prof-name').value,
+          role: $('#prof-role').value,
+          email: $('#prof-email').value,
+          portfolioUrl: $('#prof-portfolio').value,
+          linkedinUrl: $('#prof-linkedin').value,
+          pitchTemplate: $('#prof-pitch').value,
+        }),
+      });
+      renderAll();
+      toast('Perfil e template salvos localmente.');
+    } catch (err) {
+      toast(err.message);
+    }
+  });
+
+  // Manual job modal
+  const manualModal = $('#modal-manual');
+  $('#btn-open-manual').addEventListener('click', () => manualModal.showModal());
+  $('#btn-close-manual').addEventListener('click', () => manualModal.close());
+  $('#btn-cancel-manual').addEventListener('click', () => manualModal.close());
+  $('#form-manual').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const res = await api('/api/jobs', {
+        method: 'POST',
+        body: JSON.stringify({
+          title: $('#man-title').value,
+          company: $('#man-company').value,
+          location: $('#man-location').value,
+          url: $('#man-url').value,
+          workMode: $('#man-mode').value,
+          contactEmail: $('#man-email').value,
+          notes: $('#man-notes').value,
+        }),
+      });
+      state = res.state;
+      $('#form-manual').reset();
+      manualModal.close();
+      renderAll();
+      switchTab('jobs');
+      toast('Vaga adicionada ao painel.');
+    } catch (err) {
+      toast(err.message);
+    }
+  });
+
+  // Pitch / Email modal
+  const pitchModal = $('#modal-pitch');
+  $('#btn-close-pitch').addEventListener('click', () => pitchModal.close());
+  ['#pitch-email', '#pitch-subject', '#pitch-body'].forEach((s) =>
+    $(s).addEventListener('input', syncMailtoButton)
+  );
+  $('#btn-copy-pitch').addEventListener('click', async () => {
+    const field = $('#pitch-body');
+    try {
+      await navigator.clipboard.writeText(field.value);
+    } catch {
+      field.focus();
+      field.select();
+      document.execCommand('copy');
+    }
+    toast('Mensagem copiada para a área de transferência!');
+  });
+  $('#btn-mailto-go').addEventListener('click', async () => {
+    const email = ($('#pitch-email').value || '').trim();
+    if (activePitchJobId && email) {
+      const res = await api(`/api/jobs/${encodeURIComponent(activePitchJobId)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ contactEmail: email }),
+      });
+      state = res.state;
+      renderAll();
+    }
+  });
+
+  loadState().catch((err) => toast(err.message));
+})();
