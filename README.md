@@ -55,7 +55,7 @@ O buscador **não usa login, cookies nem automação de navegador** na sua conta
 ## Como rodar em 30 segundos
 
 ### Pré-requisitos
-- **Node.js 20+** ([nodejs.org](https://nodejs.org/))
+- **Node.js 22.12+** ([nodejs.org](https://nodejs.org/))
 
 ### Passo a passo
 

@@ -120,6 +120,16 @@ function buildStatePayload(store: JsonStore) {
   };
 }
 
+function isAllowedLocalOrigin(originHeader: string | undefined): boolean {
+  if (!originHeader) return true;
+  try {
+    const parsed = new URL(originHeader);
+    return parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost' || parsed.hostname === '[::1]' || parsed.hostname === '::1';
+  } catch {
+    return false;
+  }
+}
+
 export function createServer(store = new JsonStore()): http.Server {
   let crawlInFlight = false;
 
@@ -129,6 +139,15 @@ export function createServer(store = new JsonStore()): http.Server {
     const pathname = parsedUrl.pathname;
 
     try {
+      if (
+        pathname.startsWith('/api/') &&
+        method !== 'GET' &&
+        method !== 'HEAD' &&
+        !isAllowedLocalOrigin(req.headers.origin)
+      ) {
+        sendJson(res, 403, { error: 'Origem externa bloqueada por segurança (apenas acesso local).' });
+        return;
+      }
       if (pathname === '/api/health' && method === 'GET') {
         sendJson(res, 200, { ok: true });
         return;
@@ -274,11 +293,47 @@ export function createServer(store = new JsonStore()): http.Server {
         }
         crawlInFlight = true;
         try {
-          const state = store.load();
-          const { jobs, report } = await runCrawl(state);
-          state.jobs = jobs;
-          state.lastRun = report;
-          store.save(state);
+          const snapshot = store.load();
+          const { jobs: crawledJobs, report } = await runCrawl(snapshot);
+
+          // Reload fresh state so concurrent status/note/manual-job edits made during the crawl are preserved
+          const latest = store.load();
+          const latestByDedupe = new Map<string, JobItem>();
+          for (const existing of latest.jobs) {
+            latestByDedupe.set(existing.dedupeKey, existing);
+          }
+
+          const mergedByDedupe = new Map<string, JobItem>();
+          for (const crawled of crawledJobs) {
+            const live = latestByDedupe.get(crawled.dedupeKey);
+            if (live) {
+              mergedByDedupe.set(crawled.dedupeKey, {
+                ...crawled,
+                status: live.status,
+                notes: live.notes,
+                contactEmail: live.contactEmail || crawled.contactEmail,
+                applyUrl: live.applyUrl || crawled.applyUrl,
+                appliedAt: live.appliedAt || crawled.appliedAt,
+                description: live.description || crawled.description,
+                detailsLoaded: live.detailsLoaded || crawled.detailsLoaded,
+                updatedAt: live.updatedAt > crawled.updatedAt ? live.updatedAt : crawled.updatedAt,
+              });
+            } else {
+              mergedByDedupe.set(crawled.dedupeKey, crawled);
+            }
+          }
+          for (const existing of latest.jobs) {
+            if (!mergedByDedupe.has(existing.dedupeKey)) {
+              mergedByDedupe.set(existing.dedupeKey, existing);
+            }
+          }
+
+          latest.jobs = [...mergedByDedupe.values()].sort((a, b) => {
+            if (b.score !== a.score) return b.score - a.score;
+            return b.foundAt.localeCompare(a.foundAt);
+          });
+          latest.lastRun = report;
+          store.save(latest);
           sendJson(res, 200, { report, state: buildStatePayload(store) });
         } finally {
           crawlInFlight = false;
@@ -378,22 +433,33 @@ export function createServer(store = new JsonStore()): http.Server {
           };
         }
 
-        const mergedDesc = details.description || job.description;
-        const resolvedWorkMode = detectWorkMode(job.location, job.title, mergedDesc);
-        const scored = scoreJob({ ...job, description: mergedDesc, workMode: resolvedWorkMode !== 'unknown' ? resolvedWorkMode : job.workMode }, state.search);
-        state.jobs[idx] = {
-          ...job,
+        // Reload fresh state after network I/O so concurrent edits (status/notes) are not overwritten
+        const freshState = store.load();
+        const freshIdx = freshState.jobs.findIndex((j) => j.id === id);
+        if (freshIdx === -1) {
+          sendJson(res, 404, { error: 'Vaga não encontrada.' });
+          return;
+        }
+        const liveJob = freshState.jobs[freshIdx];
+        const mergedDesc = details.description || liveJob.description;
+        const resolvedWorkMode = detectWorkMode(liveJob.location, liveJob.title, mergedDesc);
+        const scored = scoreJob(
+          { ...liveJob, description: mergedDesc, workMode: resolvedWorkMode !== 'unknown' ? resolvedWorkMode : liveJob.workMode },
+          freshState.search
+        );
+        freshState.jobs[freshIdx] = {
+          ...liveJob,
           description: mergedDesc,
-          contactEmail: job.contactEmail || details.contactEmail || '',
-          applyUrl: details.applyUrl || job.applyUrl,
-          workMode: resolvedWorkMode !== 'unknown' ? resolvedWorkMode : job.workMode,
-          matchedKeywords: scored.matchedKeywords.length > 0 ? scored.matchedKeywords : job.matchedKeywords,
-          score: scored.score > 0 ? scored.score : job.score,
+          contactEmail: liveJob.contactEmail || details.contactEmail || '',
+          applyUrl: details.applyUrl || liveJob.applyUrl,
+          workMode: resolvedWorkMode !== 'unknown' ? resolvedWorkMode : liveJob.workMode,
+          matchedKeywords: scored.matchedKeywords.length > 0 ? scored.matchedKeywords : liveJob.matchedKeywords,
+          score: scored.score > 0 ? scored.score : liveJob.score,
           detailsLoaded: true,
           updatedAt: new Date().toISOString(),
         };
-        store.save(state);
-        sendJson(res, 200, { job: state.jobs[idx], state: buildStatePayload(store) });
+        store.save(freshState);
+        sendJson(res, 200, { job: freshState.jobs[freshIdx], state: buildStatePayload(store) });
         return;
       }
 
@@ -477,6 +543,13 @@ if (isDirectRun) {
   const host = process.env.HOST || '127.0.0.1';
   const store = new JsonStore(process.env.DATA_FILE || undefined);
   const server = createServer(store);
+  server.on('error', (err: NodeJS.ErrnoException) => {
+    if (err.code === 'EADDRINUSE') {
+      console.error(`\n  Erro: a porta ${port} já está em uso.\n  Tente rodar em outra porta: PORT=${port + 1} npm start\n`);
+      process.exit(1);
+    }
+    throw err;
+  });
   server.listen(port, host, () => {
     console.log(`\n  Radar de Vagas rodando em http://${host}:${port}\n  Dados salvos localmente em ./data/state.json (ignorado pelo Git)\n`);
   });

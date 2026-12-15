@@ -40,17 +40,21 @@ describe('text & email helpers', () => {
 });
 
 describe('scorer & keyword matching', () => {
-  it('matches accented and symbol terms accurately', () => {
+  it('matches accented, symbol and common synonym terms accurately without email false positives', () => {
     expect(matchesTerm('desenvolvedor c# e .net senior', 'C#')).toBe(true);
     expect(matchesTerm('desenvolvedor c# e .net senior', '.NET')).toBe(true);
+    expect(matchesTerm('envie seu cv para rh@empresa.net agora', '.NET')).toBe(false);
     expect(matchesTerm('vaga de estagio em ti', 'Estágio')).toBe(true);
     expect(matchesTerm('typescript e node.js', 'Java')).toBe(false);
+    expect(matchesTerm('pessoa desenvolvedora fullstack jr com nodejs', 'Full Stack')).toBe(true);
+    expect(matchesTerm('pessoa desenvolvedora fullstack jr com nodejs', 'Node.js')).toBe(true);
+    expect(matchesTerm('pessoa desenvolvedora fullstack jr com nodejs', 'Junior')).toBe(true);
   });
 
-  it('scores matching jobs high and filters excluded terms', () => {
+  it('scores matching jobs high, filters title exclusions, and penalizes foreign-only jobs for Brazil', () => {
     const config = createDefaultState().search;
     config.keywords = ['Node.js', 'TypeScript', 'React'];
-    config.excludeKeywords = ['Estágio', 'C#'];
+    config.excludeKeywords = ['Estágio', 'C#', 'Java'];
     config.location = 'Curitiba, PR';
 
     const good = scoreJob(
@@ -78,6 +82,42 @@ describe('scorer & keyword matching', () => {
     );
     expect(excluded.accepted).toBe(false);
     expect(excluded.excludedMatches).toContain('C#');
+
+    // Description-only mention of excluded stack penalizes score instead of silently dropping
+    const descOnlyMention = scoreJob(
+      {
+        title: 'Desenvolvedor Node.js e TypeScript',
+        company: 'Acme',
+        location: 'Curitiba, PR (Remoto)',
+        url: 'https://example.com/3',
+        description: 'React no frontend; diferencial já ter integrado com legado Java.',
+      },
+      config
+    );
+    expect(descOnlyMention.accepted).toBe(true);
+    expect(descOnlyMention.score).toBeLessThan(good.score);
+
+    // Foreign-only location penalized vs Brazilian match
+    const brConfig = { ...config, location: 'Brasil' };
+    const brJob = scoreJob(
+      {
+        title: 'Senior Full Stack Engineer (Node.js / TypeScript)',
+        company: 'Acme BR',
+        location: 'São Paulo, Brasil',
+        url: 'https://example.com/4',
+      },
+      brConfig
+    );
+    const usJob = scoreJob(
+      {
+        title: 'Senior Full Stack Engineer (Node.js / TypeScript)',
+        company: 'Acme US',
+        location: 'New York, United States',
+        url: 'https://example.com/5',
+      },
+      brConfig
+    );
+    expect(brJob.score).toBeGreaterThan(usJob.score + 20);
   });
 
   it('deduplicates LinkedIn URLs by job ID regardless of subdomain or slug', () => {
@@ -89,16 +129,16 @@ describe('scorer & keyword matching', () => {
 });
 
 describe('LinkedIn public HTML connector', () => {
-  it('builds public search URL with OR keywords, location, work mode and time filter', () => {
+  it('builds public search URL with OR keywords, Brazil normalization, work mode and time filter', () => {
     const config = createDefaultState().search;
-    config.keywords = ['Node.js', 'Full Stack'];
-    config.location = 'Curitiba, PR';
+    config.keywords = ['Node.js', 'Full Stack', 'Desenvolvedor I'];
+    config.location = 'Brasil';
     config.workModes = ['remote', 'hybrid'];
     config.linkedinTimeRange = 'r604800';
 
     const url = new URL(buildLinkedInSearchUrl(config, { easyApplyOnly: true }));
-    expect(url.searchParams.get('keywords')).toBe('Node.js Full Stack');
-    expect(url.searchParams.get('location')).toBe('Curitiba, PR');
+    expect(url.searchParams.get('keywords')).toBe('Node.js OR "Full Stack" OR "Desenvolvedor I"');
+    expect(url.searchParams.get('location')).toBe('Brazil');
     expect(url.searchParams.get('f_WT')).toBe('2,3');
     expect(url.searchParams.get('f_TPR')).toBe('r604800');
     expect(url.searchParams.get('f_AL')).toBe('true');
@@ -263,8 +303,30 @@ describe('Local HTTP API & persistence', () => {
       expect(csvText).toContain('Startup Curitiba');
       expect(csvText).toContain('talentos@startup-curitiba.dev');
       expect(jobsToCsv(store.load().jobs)).toContain('CV enviado');
+
+      // External Origin must be blocked on mutating API routes (local CSRF guard)
+      const csrfRes = await fetch(`${base}/api/jobs/clear-new`, {
+        method: 'POST',
+        headers: { Origin: 'https://evil.example.com' },
+      });
+      expect(csrfRes.status).toBe(403);
     } finally {
       server.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('backs up corrupted state.json instead of silently wiping it', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'radar-vagas-corrupt-'));
+    const stateFile = path.join(tmpDir, 'state.json');
+    try {
+      fs.writeFileSync(stateFile, '{ broken json', 'utf-8');
+      const store = new JsonStore(stateFile);
+      const loaded = store.load();
+      expect(loaded.sources.length).toBeGreaterThan(5);
+      const files = fs.readdirSync(tmpDir);
+      expect(files.some((f) => f.startsWith('state.json.corrupt-'))).toBe(true);
+    } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });

@@ -37,6 +37,15 @@ export class JsonStore {
         lastRun: parsed.lastRun ?? null,
       };
     } catch {
+      if (fs.existsSync(this.filePath)) {
+        const backupPath = `${this.filePath}.corrupt-${new Date().toISOString().replace(/[:.]/g, '-')}`;
+        try {
+          fs.renameSync(this.filePath, backupPath);
+          console.warn(`state.json corrompido preservado em ${backupPath}`);
+        } catch {
+          // ignore backup rename errors
+        }
+      }
       const initial = createDefaultState();
       this.save(initial);
       return initial;

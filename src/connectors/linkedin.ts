@@ -22,13 +22,28 @@ function mapWorkModesToLinkedInParam(modes: WorkMode[]): string {
   return codes.join(',');
 }
 
+export function normalizeLinkedInLocation(rawLocation: string): string {
+  const trimmed = rawLocation.trim();
+  if (!trimmed) return '';
+  // LinkedIn public search misroutes bare "Brasil" to US results; "Brazil" returns Brazilian jobs reliably
+  if (/^brasil$/i.test(trimmed)) return 'Brazil';
+  return trimmed;
+}
+
+function formatLinkedInKeyword(term: string): string {
+  const cleaned = term.replace(/"/g, '').trim();
+  if (!cleaned) return '';
+  return /\s/.test(cleaned) ? `"${cleaned}"` : cleaned;
+}
+
 export function buildLinkedInQuery(config: SearchConfig, targetOverride?: string): string {
   const custom = (targetOverride || '').trim();
   if (custom && custom !== 'public-search') return custom;
 
-  const kws = config.keywords.map((k) => k.trim()).filter(Boolean);
-  if (kws.length === 0) return 'Desenvolvedor Full Stack';
-  return kws.slice(0, 2).join(' ');
+  const kws = config.keywords.map(formatLinkedInKeyword).filter(Boolean);
+  if (kws.length === 0) return '"Desenvolvedor Full Stack"';
+  if (kws.length === 1) return kws[0];
+  return kws.slice(0, 5).join(' OR ');
 }
 
 export function buildLinkedInSearchUrl(
@@ -37,8 +52,9 @@ export function buildLinkedInSearchUrl(
 ): string {
   const params = new URLSearchParams();
   params.set('keywords', buildLinkedInQuery(config, options.targetOverride));
-  if (config.location.trim()) {
-    params.set('location', config.location.trim());
+  const location = normalizeLinkedInLocation(config.location);
+  if (location) {
+    params.set('location', location);
   }
   const fWt = mapWorkModesToLinkedInParam(config.workModes);
   if (fWt) params.set('f_WT', fWt);

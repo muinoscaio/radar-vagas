@@ -6,17 +6,53 @@ function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-export function matchesTerm(haystackNormalized: string, rawTerm: string): boolean {
-  const term = normalizeText(rawTerm);
-  if (!term) return false;
+const TERM_SYNONYMS: Record<string, string[]> = {
+  'full stack': ['fullstack', 'full-stack'],
+  fullstack: ['full stack', 'full-stack'],
+  'full-stack': ['full stack', 'fullstack'],
+  'front end': ['frontend', 'front-end'],
+  frontend: ['front end', 'front-end'],
+  'front-end': ['front end', 'frontend'],
+  'back end': ['backend', 'back-end'],
+  backend: ['back end', 'back-end'],
+  'back-end': ['back end', 'backend'],
+  'node.js': ['nodejs', 'node'],
+  nodejs: ['node.js', 'node'],
+  'react.js': ['reactjs', 'react'],
+  reactjs: ['react.js', 'react'],
+  react: ['react.js', 'reactjs'],
+  'next.js': ['nextjs'],
+  nextjs: ['next.js'],
+  'vue.js': ['vuejs'],
+  vuejs: ['vue.js'],
+  junior: ['jr', 'jr.'],
+  jr: ['junior'],
+  pleno: ['mid-level', 'mid level'],
+  senior: ['sr', 'sr.'],
+  'c#': ['csharp'],
+  csharp: ['c#'],
+  '.net': ['dotnet'],
+  dotnet: ['.net'],
+};
 
-  // Handle terms with non-word characters like c#, .net, c++, node.js
-  const startsWord = /^[a-z0-9]/.test(term);
+function matchesExactTerm(haystackNormalized: string, term: string): boolean {
+  if (!term) return false;
+  // Require a non-alphanumeric boundary before terms starting with a word char or dot (prevents ".net" matching "rh@empresa.net")
+  const needsLeadingBoundary = /^[a-z0-9.]/.test(term);
   const endsWord = /[a-z0-9]$/.test(term);
-  const pattern = `${startsWord ? '(?:^|[^a-z0-9])' : ''}${escapeRegex(term)}${
+  const pattern = `${needsLeadingBoundary ? '(?:^|[^a-z0-9])' : ''}${escapeRegex(term)}${
     endsWord ? '(?:$|[^a-z0-9])' : ''
   }`;
   return new RegExp(pattern, 'i').test(haystackNormalized);
+}
+
+export function matchesTerm(haystackNormalized: string, rawTerm: string): boolean {
+  const term = normalizeText(rawTerm);
+  if (!term) return false;
+  if (matchesExactTerm(haystackNormalized, term)) return true;
+  const aliases = TERM_SYNONYMS[term];
+  if (!aliases) return false;
+  return aliases.some((alias) => matchesExactTerm(haystackNormalized, alias));
 }
 
 export interface ScoreResult {
@@ -41,10 +77,12 @@ export function scoreJob(job: RawJob, config: SearchConfig): ScoreResult {
   const keywords = config.keywords.map((k) => k.trim()).filter(Boolean);
   const excludeKeywords = config.excludeKeywords.map((k) => k.trim()).filter(Boolean);
 
-  const excludedMatches = excludeKeywords.filter((term) => matchesTerm(combinedNorm, term));
+  const headerNorm = `${titleNorm} ${tagsNorm}`;
+  const excludedMatches = excludeKeywords.filter((term) => matchesTerm(headerNorm, term));
   if (excludedMatches.length > 0) {
     return { score: 0, matchedKeywords: [], excludedMatches, workMode, accepted: false };
   }
+  const descExcludedHits = excludeKeywords.filter((term) => matchesTerm(descNorm, term));
 
   // Work mode filter: if user selected specific modes, reject explicitly conflicting known modes
   if (config.workModes.length > 0 && workMode !== 'unknown' && !config.workModes.includes(workMode)) {
@@ -81,24 +119,46 @@ export function scoreJob(job: RawJob, config: SearchConfig): ScoreResult {
     points = Math.min(82, Math.round((weightedHits / denominator) * 72) + 12);
   }
 
-  // Location affinity bonus
+  // Penalize description-only exclude hits gently instead of hard-dropping good jobs
+  if (descExcludedHits.length > 0) {
+    points -= Math.min(25, descExcludedHits.length * 15);
+  }
+
+  // Location affinity bonus & foreign-restricted penalty
   const targetLocation = normalizeText(config.location);
   if (targetLocation) {
     const locTokens = targetLocation
       .split(/[,;/|-]+/)
       .map((t) => t.trim())
       .filter((t) => t.length >= 3);
-    const locationHit = locTokens.some((tok) =>
-      matchesTerm(`${locationNorm} ${descNorm.slice(0, 600)}`, tok)
+    const expandedLocTokens = [...new Set(locTokens.flatMap((t) => (t === 'brasil' ? ['brasil', 'brazil'] : [t])))];
+    const locSample = `${locationNorm} ${descNorm.slice(0, 600)}`;
+    const locationHit = expandedLocTokens.some((tok) => matchesTerm(locSample, tok));
+    const isLatamOrGlobal = /\b(brasil|brazil|latam|latin america|america latina|worldwide|global|anywhere)\b/.test(
+      locSample
     );
-    if (locationHit) {
-      points += 10;
-    } else if (
-      workMode === 'remote' &&
-      /\b(brasil|brazil|latam|latin america|america latina|worldwide|global|anywhere)\b/.test(
-        `${locationNorm} ${descNorm.slice(0, 600)}`
+    const targetsBrazil = expandedLocTokens.some((t) =>
+      /^(brasil|brazil|curitiba|sao paulo|rio de janeiro|belo horizonte|porto alegre|florianopolis|parana|minas gerais|bahia|ceara|pernambuco|goias|distrito federal|brasilia)$/.test(
+        t
       )
-    ) {
+    );
+    const locHitInLocation = expandedLocTokens.some((tok) => matchesTerm(locationNorm, tok));
+    const locIsBrazilOrGlobal = /\b(brasil|brazil|latam|latin america|america latina|worldwide|global|anywhere)\b/.test(
+      locationNorm
+    );
+    const looksForeignOnly =
+      targetsBrazil &&
+      !locHitInLocation &&
+      !locIsBrazilOrGlobal &&
+      /\b(united states|usa|us|u\.s\.|estados unidos|canada|germany|alemanha|india|united kingdom|uk|france|spain|netherlands|poland|australia|emea|europe|new york|california|san francisco|texas|nashville|london|berlin)\b/.test(
+        locationNorm
+      );
+
+    if (looksForeignOnly) {
+      points -= 25;
+    } else if (locationHit) {
+      points += 10;
+    } else if (workMode === 'remote' && isLatamOrGlobal) {
       points += 8;
     }
   }
