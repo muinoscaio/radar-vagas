@@ -1,6 +1,6 @@
 {
   "name": "radar-vagas",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Buscador local e painel de acompanhamento de vagas (LinkedIn público, Greenhouse, Lever, Ashby, portais remotos e crawler de URLs customizadas) — 100% local e open-source.",
   "type": "module",
   "main": "dist/server.js",

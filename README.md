@@ -4,7 +4,14 @@
 
 Ferramenta **100% local e gratuita** para centralizar a busca de vagas e acompanhar suas candidaturas num só lugar — sem planilhas soltas, sem precisar dar senha do LinkedIn para ninguém e sem risco para sua conta.
 
-![Radar de Vagas — Painel local](docs/preview.png)
+![Radar de Vagas — Modo Escuro](docs/preview.png)
+
+<details>
+<summary>Ver no Modo Claro</summary>
+
+![Radar de Vagas — Modo Claro](docs/preview-light.png)
+
+</details>
 
 ---
 
@@ -22,7 +29,8 @@ Ferramenta **100% local e gratuita** para centralizar a busca de vagas e acompan
   - **Candidatar-se ↗:** abre direto o link da vaga/aplicação.
   - **Enviar e-mail / Pitch ✉:** detecta automaticamente e-mails de recrutamento na descrição da vaga (ou aceita o e-mail que você informar) e abre seu cliente de e-mail (`mailto:`) já com **assunto** e **mensagem personalizada** preenchidos — ou copia o pitch em 1 clique para colar no LinkedIn/formulário.
   - **Carregar detalhes:** para vagas do LinkedIn, busca a descrição completa sob demanda, extrai e-mails e links externos de candidatura e recalcula o score.
-  - **Acompanhamento completo:** status (`Nova`, `Salva`, `Candidatada`, `Entrevista`, `Recusada`, `Ignorada`), anotações, adição manual de vagas (Gupy, Sólides, Recrutei, indicações) e exportação para **CSV**.
+- **Interface renovada com Modo Escuro (padrão) e Modo Claro:** alternância em 1 clique no topo (com persistência local e zero flash ao recarregar), cards de resumo clicáveis para filtrar por etapa, contador de resultados e layout responsivo para desktop e mobile.
+- **Acompanhamento completo:** status (`Nova`, `Salva`, `Candidatada`, `Entrevista`, `Recusada`, `Ignorada`), anotações, adição manual de vagas (Gupy, Sólides, Recrutei, indicações) e exportação para **CSV**.
 
 ---
 
@@ -134,7 +142,7 @@ radar-vagas/
 │   └── server.ts            # Servidor HTTP local + REST API (zero deps externas)
 ├── public/
 │   ├── index.html           # Interface web do painel
-│   ├── styles.css           # Estilo responsivo (dark editorial)
+│   ├── styles.css           # Estilo responsivo (temas escuro e claro com contraste WCAG AA)
 │   └── app.js               # Lógica da interface
 ├── tests/
 │   └── core.test.ts         # Testes unitários e de integração (Vitest)

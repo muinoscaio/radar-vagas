@@ -8,6 +8,28 @@
   const $ = (sel, ctx = document) => ctx.querySelector(sel);
   const $$ = (sel, ctx = document) => [...ctx.querySelectorAll(sel)];
 
+  const icon = (name) => `<svg class="icon" aria-hidden="true"><use href="#i-${name}"/></svg>`;
+
+  const themeButton = $('#btn-theme');
+  function syncThemeButton() {
+    const dark = document.documentElement.dataset.theme === 'dark';
+    themeButton.setAttribute('aria-pressed', String(dark));
+    themeButton.title = dark ? 'Usar tema claro' : 'Usar tema escuro';
+  }
+  syncThemeButton();
+  themeButton.addEventListener('click', () => {
+    const root = document.documentElement;
+    const theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+    root.dataset.theme = theme;
+    root.style.colorScheme = theme;
+    syncThemeButton();
+    try {
+      localStorage.setItem('radar-vagas-theme', theme);
+    } catch {
+      toast('Tema alterado apenas nesta página. O navegador bloqueou o armazenamento local.');
+    }
+  });
+
   const MODE_LABEL = {
     remote: 'Remoto',
     hybrid: 'Híbrido',
@@ -50,6 +72,9 @@
   let toastTimer = null;
   function toast(msg) {
     const el = $('#toast');
+    // Native dialogs sit above the document, including its fixed notifications.
+    const host = $('dialog[open]') || document.body;
+    if (el.parentElement !== host) host.append(el);
     el.textContent = msg;
     el.classList.add('is-on');
     clearTimeout(toastTimer);
@@ -169,25 +194,31 @@
       return;
     }
     el.classList.remove('is-hidden');
+    const errors = report.sources.filter((s) => !s.ok).length;
+    const expanded = $('details', el)?.open;
     el.innerHTML = `
-      <div class="banner__top">
-        <div>
-          <strong>Última varredura (${esc(formatDateTime(report.ranAt))}):</strong>
-          ${report.totalFound} vagas lidas · <strong>${report.totalKept}</strong> compatíveis com seus filtros
-          (${report.newAdded} novas · ${report.updated} atualizadas)
+      <details ${expanded ? 'open' : ''}>
+        <summary>
+          ${icon('check')}
+          <span>
+            <strong>Última busca · ${esc(formatDateTime(report.ranAt))}</strong>
+            <span class="banner__summary">${report.totalFound} vagas lidas · ${report.totalKept} compatíveis · ${report.newAdded} novas · ${report.updated} atualizadas</span>
+            ${errors ? `<strong class="banner__error">Falhas em ${errors} de ${report.sources.length} fontes</strong>` : ''}
+          </span>
+          <span class="banner__toggle">Fontes ${icon('down')}</span>
+        </summary>
+        <div class="banner__sources">
+          ${report.sources
+            .map(
+              (s) => `
+              <span class="src-pill ${s.ok ? 'src-pill--ok' : 'src-pill--err'}" title="${esc(s.error || `${s.durationMs} ms`)}">
+                ${esc(s.sourceLabel)}: ${s.ok ? `${s.kept}/${s.found}` : `erro (${esc(s.error || 'falha')})`}
+              </span>`
+            )
+            .join('')}
         </div>
-        <button type="button" class="icon-btn" id="btn-hide-banner" aria-label="Fechar aviso">✕</button>
-      </div>
-      <div class="banner__sources">
-        ${report.sources
-          .map(
-            (s) => `
-          <span class="src-pill ${s.ok ? 'src-pill--ok' : 'src-pill--err'}" title="${esc(s.error || `${s.durationMs} ms`)}">
-            ${esc(s.sourceLabel)}: ${s.ok ? `${s.kept}/${s.found}` : `erro (${esc(s.error || 'falha')})`}
-          </span>`
-          )
-          .join('')}
-      </div>
+      </details>
+      <button type="button" class="icon-btn" id="btn-hide-banner" aria-label="Fechar aviso">✕</button>
     `;
     $('#btn-hide-banner')?.addEventListener('click', () => el.classList.add('is-hidden'));
   }
@@ -232,26 +263,40 @@
 
   function renderJobs() {
     const container = $('#jobs-list');
+    if (!state) return;
+    const focused = document.activeElement;
+    const focusedId = focused.closest('.job-card')?.dataset.id;
     const jobs = getFilteredJobs();
+    const total = state.jobs.length;
+    const options = $$('#filter-options select').filter((select) => select.selectedIndex > 0);
+    $('#btn-filters span').textContent = options.length ? `Filtros (${options.length})` : 'Filtros';
+    $('#jobs-count').textContent = jobs.length === total
+      ? `${total} ${total === 1 ? 'vaga exibida' : 'vagas exibidas'}`
+      : `Mostrando ${jobs.length} de ${total}`;
 
     if (jobs.length === 0) {
       const hasAny = (state.jobs || []).length > 0;
       container.innerHTML = `
         <div class="empty">
+          ${icon(hasAny ? 'search' : 'radar')}
           <h3>${hasAny ? 'Nenhuma vaga com esses filtros' : 'Nenhuma vaga coletada ainda'}</h3>
           <p>${
             hasAny
-              ? 'Tente limpar a busca ou trocar a aba de status.'
-              : 'Configure suas palavras-chave na aba "Palavras-chave & Filtros" (ou use as padrões) e clique em "Buscar vagas agora" para varrer LinkedIn público, Greenhouse, Lever, Ashby e portais remotos.'
+              ? 'Tente outro termo ou limpe os filtros para ver todas as vagas.'
+              : 'Busque nas fontes ativas com as palavras-chave atuais ou ajuste seus filtros antes de começar.'
           }</p>
-          ${
-            hasAny
-              ? ''
-              : '<button type="button" class="btn btn--pri" id="btn-empty-crawl">↻ Buscar vagas agora</button>'
-          }
+          ${hasAny
+            ? '<button type="button" class="btn" id="btn-reset-filters">Limpar filtros</button>'
+            : `<button type="button" class="btn btn--pri" id="btn-empty-crawl" ${$('#btn-crawl-top').disabled ? 'disabled' : ''}>${icon('refresh')} Buscar vagas agora</button>`}
         </div>
       `;
       $('#btn-empty-crawl')?.addEventListener('click', runCrawlFromUi);
+      if (focusedId) $('#btn-reset-filters, #btn-empty-crawl')?.focus({ preventScroll: true });
+      $('#btn-reset-filters')?.addEventListener('click', () => {
+        $('#filter-q').value = $('#filter-source').value = $('#filter-mode').value = '';
+        setStatus('all');
+        $('#filter-q').focus();
+      });
       return;
     }
 
@@ -261,50 +306,48 @@
         const isLoadingDetails = loadingDetails.has(j.id);
         const scoreCls = j.score >= 70 ? 'badge--score-hi' : j.score >= 40 ? 'badge--score-mid' : '';
         const modeCls = j.workMode !== 'unknown' ? `badge--${j.workMode}` : '';
-        const emailLabel = j.contactEmail ? 'Enviar e-mail ✉' : 'E-mail / Pitch ✉';
+        const emailLabel = j.contactEmail ? 'Enviar e-mail' : 'E-mail / Pitch';
 
         return `
           <article class="job-card job-card--${esc(j.status)}" data-id="${esc(j.id)}">
             <div class="job-head">
-              <div>
-                <h3 class="job-title">
-                  <a href="${esc(j.url)}" target="_blank" rel="noopener noreferrer">${esc(j.title)}</a>
-                </h3>
-                <div class="job-company">
-                  <strong>${esc(j.company)}</strong>
-                  ${j.location ? ` · ${esc(j.location)}` : ''}
-                  ${j.publishedAt ? ` · ${esc(formatDate(j.publishedAt))}` : ''}
-                  ${j.salary ? ` · <strong>${esc(j.salary)}</strong>` : ''}
-                </div>
-                <div class="job-meta">
-                  <span class="badge ${scoreCls}">${j.score}% match</span>
-                  <span class="badge ${modeCls}">${esc(MODE_LABEL[j.workMode] || 'n/d')}</span>
-                  <span class="badge">${esc(j.sourceLabel)}</span>
-                  ${j.contactEmail ? `<span class="badge badge--email">✉ ${esc(j.contactEmail)}</span>` : ''}
-                  ${(j.matchedKeywords || [])
-                    .slice(0, 5)
-                    .map((kw) => `<span class="badge badge--kw">${esc(kw)}</span>`)
-                    .join('')}
-                </div>
-              </div>
+              <h3 class="job-title">
+                <a href="${esc(j.url)}" target="_blank" rel="noopener noreferrer">${esc(j.title)}</a>
+              </h3>
+              <span class="badge badge--score ${scoreCls}">${icon('target')} ${j.score}% de aderência</span>
+            </div>
+            <div class="job-company">
+              ${j.company ? `<strong>${icon('briefcase')} ${esc(j.company)}</strong>` : ''}
+              ${j.location ? `<span>${icon('pin')} ${esc(j.location)}</span>` : ''}
+              ${j.publishedAt ? `<span>${icon('calendar')} ${esc(formatDate(j.publishedAt))}</span>` : ''}
+              ${j.salary ? `<strong>${esc(j.salary)}</strong>` : ''}
+            </div>
+            <div class="job-meta">
+              <span class="badge ${modeCls}">${esc(MODE_LABEL[j.workMode] || 'n/d')}</span>
+              <span class="badge">${esc(j.sourceLabel)}</span>
+              ${j.contactEmail ? `<span class="badge badge--email">${icon('mail')} ${esc(j.contactEmail)}</span>` : ''}
+              ${(j.matchedKeywords || [])
+                .slice(0, 5)
+                .map((kw) => `<span class="badge badge--kw">${esc(kw)}</span>`)
+                .join('')}
+            </div>
 
-              <div class="job-actions">
-                <a class="btn btn--pri btn--sm" href="${esc(j.applyUrl || j.url)}" target="_blank" rel="noopener noreferrer" data-act="open-apply">
-                  Candidatar-se ↗
-                </a>
-                <button type="button" class="btn btn--email btn--sm" data-act="open-pitch">
-                  ${emailLabel}
-                </button>
-                <button type="button" class="btn btn--sm" data-act="toggle-details">
-                  ${isOpen ? 'Ocultar' : j.detailsLoaded ? 'Detalhes' : 'Carregar detalhes'}
-                </button>
-                <select class="job-status-select" data-act="status" aria-label="Status da vaga">
-                  ${STATUS_OPTIONS.map(
-                    ([val, label]) =>
-                      `<option value="${val}" ${j.status === val ? 'selected' : ''}>${label}</option>`
-                  ).join('')}
-                </select>
-              </div>
+            <div class="job-actions job-actions--main">
+              <a class="btn btn--pri btn--sm" href="${esc(j.applyUrl || j.url)}" target="_blank" rel="noopener noreferrer" data-act="open-apply">
+                Candidatar-se ↗
+              </a>
+              <button type="button" class="btn btn--sm" data-act="open-pitch">
+                ${icon('mail')} ${emailLabel}
+              </button>
+              <button type="button" class="btn btn--sm" data-act="toggle-details" aria-expanded="${isOpen}">
+                ${isOpen ? 'Ocultar' : 'Detalhes'} ${icon('down')}
+              </button>
+              <select class="job-status-select" data-act="status" aria-label="Status da vaga">
+                ${STATUS_OPTIONS.map(
+                  ([val, label]) =>
+                    `<option value="${val}" ${j.status === val ? 'selected' : ''}>${label}</option>`
+                ).join('')}
+              </select>
             </div>
 
             ${
@@ -319,8 +362,8 @@
                       : 'Descrição ainda não carregada. Clique em "↻ Ler página" abaixo ou abra o link da vaga.'
                 }</div>
                 <div class="job-notes-row">
-                  <input type="text" class="input" data-field="notes" value="${esc(j.notes)}" placeholder="Suas anotações (pretensão, etapa, contato...)">
-                  <input type="email" class="input" data-field="email" value="${esc(j.contactEmail)}" placeholder="E-mail do recrutador (opcional)">
+                  <input type="text" class="input" data-field="notes" aria-label="Anotações" value="${esc(j.notes)}" placeholder="Suas anotações (pretensão, etapa, contato...)">
+                  <input type="email" class="input" data-field="email" aria-label="E-mail do recrutador" value="${esc(j.contactEmail)}" placeholder="E-mail do recrutador (opcional)">
                   <div class="job-actions">
                     <button type="button" class="btn btn--sm" data-act="save-notes">Salvar nota</button>
                     <button type="button" class="btn btn--sm" data-act="reload-details" ${isLoadingDetails ? 'disabled' : ''}>${isLoadingDetails ? 'Carregando...' : '↻ Ler página'}</button>
@@ -335,6 +378,18 @@
         `;
       })
       .join('');
+
+    // Keep keyboard focus when a card is rebuilt after a status or details update.
+    if (focusedId && focused.dataset.act) {
+      const card = $(`.job-card[data-id="${CSS.escape(focusedId)}"]`, container);
+      card?.querySelector(`[data-act="${focused.dataset.act}"]`)?.focus({ preventScroll: true });
+    }
+  }
+
+  function syncMinScore() {
+    const slider = $('#cfg-minscore');
+    $('#cfg-minscore-val').textContent = `${slider.value}%`;
+    slider.style.setProperty('--progress', `${100 * slider.value / slider.max}%`);
   }
 
   function renderSearchForm() {
@@ -344,7 +399,7 @@
     $('#cfg-location').value = s.location || '';
     $('#cfg-time').value = s.linkedinTimeRange || '';
     $('#cfg-minscore').value = String(s.minScore ?? 15);
-    $('#cfg-minscore-val').textContent = `${s.minScore ?? 15}%`;
+    syncMinScore();
     $$('input[name="workMode"]').forEach((cb) => {
       cb.checked = (s.workModes || []).includes(cb.value);
     });
@@ -423,7 +478,8 @@
     const btn2 = $('#btn-save-and-crawl');
     btnTop.disabled = true;
     btn2.disabled = true;
-    btnTop.textContent = 'Buscando vagas...';
+    if ($('#btn-empty-crawl')) $('#btn-empty-crawl').disabled = true;
+    $('span', btnTop).textContent = 'Buscando vagas...';
 
     const banner = $('#crawl-banner');
     banner.classList.remove('is-hidden');
@@ -442,7 +498,8 @@
     } finally {
       btnTop.disabled = false;
       btn2.disabled = false;
-      btnTop.innerHTML = '<span class="btn__icon">↻</span> Buscar vagas agora';
+      if ($('#btn-empty-crawl')) $('#btn-empty-crawl').disabled = false;
+      $('span', btnTop).textContent = 'Buscar vagas agora';
     }
   }
 
@@ -451,6 +508,7 @@
       const on = t.dataset.tab === name;
       t.classList.toggle('is-active', on);
       t.setAttribute('aria-selected', String(on));
+      t.tabIndex = on ? 0 : -1;
     });
     $$('.panel').forEach((p) => {
       p.classList.toggle('is-hidden', p.id !== `tab-${name}`);
@@ -519,21 +577,56 @@
   }
 
   // Event bindings
-  $$('.tab').forEach((tab) => tab.addEventListener('click', () => switchTab(tab.dataset.tab)));
+  const tabs = $$('.tab');
+  tabs.forEach((tab, index) => {
+    tab.addEventListener('click', () => switchTab(tab.dataset.tab));
+    tab.addEventListener('keydown', (event) => {
+      const next = {
+        ArrowRight: (index + 1) % tabs.length,
+        ArrowLeft: (index + tabs.length - 1) % tabs.length,
+        Home: 0,
+        End: tabs.length - 1,
+      }[event.key];
+      if (next === undefined) return;
+      event.preventDefault();
+      switchTab(tabs[next].dataset.tab);
+      tabs[next].focus();
+    });
+  });
 
   $('#btn-crawl-top').addEventListener('click', runCrawlFromUi);
 
-  $('#status-pills').addEventListener('click', (e) => {
-    const btn = e.target.closest('button[data-status]');
-    if (!btn) return;
-    activeStatus = btn.dataset.status;
-    $$('#status-pills .pill').forEach((p) => p.classList.toggle('is-active', p === btn));
+  const filters = $$('.stats button[data-status], #status-pills button[data-status]');
+  function setStatus(status) {
+    activeStatus = status;
+    filters.forEach((button) => {
+      const selected = button.dataset.status === activeStatus;
+      button.classList.toggle('is-active', selected);
+      button.setAttribute('aria-pressed', String(selected));
+    });
+    switchTab('jobs');
     renderJobs();
+  }
+  filters.forEach((button) => button.addEventListener('click', () => setStatus(button.dataset.status)));
+  setStatus(activeStatus);
+
+  $('#btn-filters').addEventListener('click', (event) => {
+    const button = event.currentTarget;
+    button.setAttribute('aria-expanded', String(button.getAttribute('aria-expanded') !== 'true'));
   });
 
   ['#filter-q', '#filter-source', '#filter-mode', '#filter-sort'].forEach((sel) => {
-    $(sel).addEventListener('input', renderJobs);
-    $(sel).addEventListener('change', renderJobs);
+    const control = $(sel);
+    let lastInput;
+    control.addEventListener('input', () => {
+      lastInput = control.value;
+      renderJobs();
+    });
+    control.addEventListener('change', () => {
+      // A duplicate change on blur would replace the job button being clicked.
+      if (lastInput !== control.value) renderJobs();
+      lastInput = undefined;
+    });
   });
 
   $('#btn-clear-new').addEventListener('click', async () => {
@@ -647,9 +740,7 @@
   });
 
   // Search config form
-  $('#cfg-minscore').addEventListener('input', (e) => {
-    $('#cfg-minscore-val').textContent = `${e.target.value}%`;
-  });
+  $('#cfg-minscore').addEventListener('input', syncMinScore);
 
   $('#form-search').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -691,6 +782,7 @@
       });
       state = res.state;
       $('#form-add-source').reset();
+      $('#src-type').dispatchEvent(new Event('change'));
       renderAll();
       toast('Fonte adicionada!');
     } catch (err) {
